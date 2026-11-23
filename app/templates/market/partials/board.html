@@ -19,9 +19,15 @@
   <ul class="s006-txlist" role="list">
     {% for listing in listings %}
       <li class="s006-tx">
-        <a href="{% url 'buy' listing.id %}" class="s006-tx__icon s006-tap"
+        {% comment %}
+        サムネイルは市場の API を通す（§7.5・§14-6。運営 blocklist を効かせるため、
+        ゲートウェイを直接参照しない）。無い作品は 404 が返るのでアイコンに戻す。
+        {% endcomment %}
+        <a href="{% url 'buy' listing.id %}" class="s006-tx__icon s006-tap overflow-hidden"
            aria-label="{{ listing.work.title|default:listing.nft_origin|truncatechars:20 }} を見る">
-          <i class="bi bi-image" aria-hidden="true"></i>
+          <img src="{% url 'market:nft-thumb' listing.nft_origin %}" alt="" loading="lazy"
+               class="w-full h-full object-cover rounded-lg"
+               onerror="this.replaceWith(Object.assign(document.createElement('i'), {className: 'bi bi-image'}))">
         </a>
         <div class="s006-tx__body">
           <p class="s006-tx__title">

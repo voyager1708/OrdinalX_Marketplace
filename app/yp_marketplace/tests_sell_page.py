@@ -228,3 +228,62 @@ class HistoryPageTests(TestCase):
     def test_the_board_links_to_it(self):
         board = self.client.get(reverse('index')).content.decode()
         self.assertTrue(reverse('history') in board, '板から履歴へ行けない')
+
+
+class SkeletonClassTests(SimpleTestCase):
+    """
+    **キットに実体のあるクラスだけを使う**（2026-11-23 の指摘）。
+
+    `s006-btn` はキットの CSS に存在せず（正は `s006-cta`）、書いても見た目が
+    変わらない。履歴のタブは `is-active` で選択を示していたが、これも
+    `.s006-tabbar__item.is-active` にしか実体が無く、**どちらを選んでいるか
+    分からなかった**。
+    """
+
+    TEMPLATES = Path(settings.BASE_DIR) / 'templates/market'
+    SOURCES = Path(settings.BASE_DIR) / 'src/js'
+    CSS = Path(settings.BASE_DIR) / 'static/css/app.css'
+
+    def _texts(self):
+        for path in list(self.TEMPLATES.rglob('*.html')) + list(self.SOURCES.glob('*.js')):
+            yield path, path.read_text()
+
+    def test_no_phantom_button_class(self):
+        for path, text in self._texts():
+            self.assertNotIn('s006-btn', text, f'{path.name} が存在しないクラスを使っている')
+
+    @unittest.skipUnless(CSS.exists(), 'static/css/app.css が無い（npm run build）')
+    def test_the_classes_we_use_exist_in_the_css(self):
+        css = self.CSS.read_text()
+        for name in ('s006-cta', 's006-cta--primary', 's006-cta--ghost',
+                     's006-card', 's006-txlist', 's006-tx__icon', 's006-empty'):
+            self.assertIn(f'.{name}', css, f'{name} がキットの CSS に無い')
+
+    def test_the_history_tabs_are_told_apart_by_a_real_class(self):
+        html = (self.TEMPLATES / 'history.html').read_text()
+        js = (self.SOURCES / 'market-history.js').read_text()
+        self.assertIn('s006-cta--primary', html, '選択側に実体のあるクラスが無い')
+        self.assertIn("classList.toggle('s006-cta--primary'", js,
+                      '切り替えで選択状態が移らない')
+
+
+class ThumbnailTests(SimpleTestCase):
+    """
+    サムネイルは**市場の API を通す**（§7.5・§14-6）。
+
+    ゲートウェイを直接参照すると、運営 blocklist が効かず、閲覧者の IP が
+    第三者へ漏れる。
+    """
+
+    TEMPLATES = Path(settings.BASE_DIR) / 'templates/market'
+
+    def test_the_board_shows_a_thumbnail_through_the_market(self):
+        html = (self.TEMPLATES / 'partials/board.html').read_text()
+        self.assertIn("{% url 'market:nft-thumb'", html)
+        self.assertIn('onerror', html, '無い作品でアイコンに戻していない')
+
+    def test_no_direct_gateway_reference_in_templates(self):
+        for path in self.TEMPLATES.rglob('*.html'):
+            text = path.read_text()
+            for host in ('ordfs.network', 'gorillapool.io', 'ordinals.com'):
+                self.assertNotIn(host, text, f'{path.name} がゲートウェイを直接見ている')

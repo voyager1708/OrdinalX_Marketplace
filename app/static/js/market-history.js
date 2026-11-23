@@ -29,6 +29,11 @@
     function when(row) {
       return String(row.confirmed_at || row.created_at || "").slice(0, 16).replace("T", " ");
     }
+    function thumbHtml(origin, icon) {
+      const safe = encodeURIComponent(origin || "");
+      if (!safe) return `<i class="bi bi-${icon}" aria-hidden="true"></i>`;
+      return `<img src="/market/api/v1/nft/${safe}/thumb" alt="" loading="lazy" class="w-full h-full object-cover rounded-lg" onerror="this.replaceWith(Object.assign(document.createElement('i'), {className: 'bi bi-${icon}'}))">`;
+    }
     function render(rows, kind) {
       const host = $("history-list");
       if (!rows.length) {
@@ -43,7 +48,8 @@
         item.className = "s006-tx";
         const amount = kind === "sell" ? row.net_satoshis : row.paid_satoshis;
         const note = kind === "sell" ? `\u624B\u6570\u6599 ${money(row.fee_satoshis)} sat \u3092\u5DEE\u3057\u5F15\u304D` : `\u3046\u3061\u5E02\u5834\u624B\u6570\u6599 ${money(row.fee_satoshis)} sat`;
-        item.innerHTML = `<div class="s006-tx__icon"><i class="bi bi-${kind === "buy" ? "bag-check" : "cash-coin"}" aria-hidden="true"></i></div><div class="s006-tx__body"><p class="s006-tx__title">${escapeHtml(row.work_title || row.nft_origin)}</p><p class="s006-meta">${escapeHtml(LABELS[row.status] || row.status)} \u30FB ${escapeHtml(when(row))}</p><p class="s006-meta">${escapeHtml(note)}</p>` + (row.txid ? `<p class="s006-meta s006-num break-all">${escapeHtml(row.txid)}</p>` : "") + `</div><p class="s006-tx__amount s006-num">${money(amount)} <span class="s006-sub">sat</span></p>`;
+        const icon = kind === "buy" ? "bag-check" : "cash-coin";
+        item.innerHTML = `<div class="s006-tx__icon overflow-hidden">${thumbHtml(row.nft_origin, icon)}</div><div class="s006-tx__body"><p class="s006-tx__title">${escapeHtml(row.work_title || row.nft_origin)}</p><p class="s006-meta">${escapeHtml(LABELS[row.status] || row.status)} \u30FB ${escapeHtml(when(row))}</p><p class="s006-meta">${escapeHtml(note)}</p>` + (row.txid ? `<p class="s006-meta s006-num break-all">${escapeHtml(row.txid)}</p>` : "") + `</div><p class="s006-tx__amount s006-num">${money(amount)} <span class="s006-sub">sat</span></p>`;
         list.appendChild(item);
       });
       host.innerHTML = "";
@@ -51,8 +57,8 @@
     }
     async function load(kind) {
       current = kind;
-      $("history-tab-buy").classList.toggle("is-active", kind === "buy");
-      $("history-tab-sell").classList.toggle("is-active", kind === "sell");
+      $("history-tab-buy").classList.toggle("s006-cta--primary", kind === "buy");
+      $("history-tab-sell").classList.toggle("s006-cta--primary", kind === "sell");
       $("history-tab-buy").setAttribute("aria-selected", String(kind === "buy"));
       $("history-tab-sell").setAttribute("aria-selected", String(kind === "sell"));
       try {

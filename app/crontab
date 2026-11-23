@@ -21,6 +21,7 @@ SQL_PORT=5432
 # 実装済み（§11）。--quiet は「変化が無ければ黙る」でログを膨らませないため。
 */5 *  * * * app /home/app/tools/cron-run.sh reconcile_listings --quiet >> /home/app/web/logs/cron.log 2>&1
 *    *  * * * app /home/app/tools/cron-run.sh expire_templates   --quiet >> /home/app/web/logs/cron.log 2>&1
+*/5  *  * * * app /home/app/tools/cron-run.sh sync_nft_cache    --quiet >> /home/app/web/logs/cron.log 2>&1
 
 # 未実装（§11）。実装したらここを開ける（起動は必ず tools/cron-run.sh 経由）。
 #   confirm_broadcasts は **Listing の状態は触らない**（遷移の持ち主は

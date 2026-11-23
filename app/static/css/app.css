@@ -2519,6 +2519,9 @@ video {
 .me-0 {
   margin-inline-end: 0px;
 }
+.me-1 {
+  margin-inline-end: 0.25rem;
+}
 .me-2 {
   margin-inline-end: 0.5rem;
 }
@@ -2592,6 +2595,12 @@ video {
 .h-10 {
   height: 2.5rem;
 }
+.h-full {
+  height: 100%;
+}
+.max-h-64 {
+  max-height: 16rem;
+}
 .w-10 {
   width: 2.5rem;
 }
@@ -2650,8 +2659,14 @@ video {
 .rounded-full {
   border-radius: 9999px;
 }
+.rounded-lg {
+  border-radius: 0.5rem;
+}
 .rounded-sm {
   border-radius: 0.125rem;
+}
+.rounded-xl {
+  border-radius: 0.75rem;
 }
 .\!border-0 {
   border-width: 0px !important;
@@ -2669,9 +2684,16 @@ video {
   --tw-border-opacity: 1;
   border-color: rgb(209 213 219 / var(--tw-border-opacity, 1));
 }
+.bg-black\/5 {
+  background-color: rgb(0 0 0 / 0.05);
+}
 .bg-gray-200 {
   --tw-bg-opacity: 1;
   background-color: rgb(229 231 235 / var(--tw-bg-opacity, 1));
+}
+.object-contain {
+  -o-object-fit: contain;
+     object-fit: contain;
 }
 .object-cover {
   -o-object-fit: cover;

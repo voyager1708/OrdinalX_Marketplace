@@ -69,7 +69,7 @@
             if (OPEN.indexOf(listing.status) !== -1) {
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.className = 's006-btn ml-3';
+                button.className = 's006-cta s006-cta--ghost ml-3';
                 button.textContent = '取り下げる';
                 button.addEventListener('click', () => cancel(listing, button));
                 item.appendChild(button);

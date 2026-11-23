@@ -29,6 +29,13 @@
       </a>
     </div>
 
+    {# 作品の見た目（あれば）。無ければ何も出さない #}
+    <div class="mb-5 rounded-xl overflow-hidden bg-black/5">
+      <img src="{% url 'market:nft-thumb' listing.nft_origin %}" alt=""
+           class="w-full max-h-64 object-contain"
+           onerror="this.parentElement.remove()">
+    </div>
+
     <dl class="s006-txlist" role="list">
       <div class="s006-tx">
         <div class="s006-tx__body">
@@ -58,7 +65,7 @@
       <div class="s006-empty__icon"><i class="bi bi-person-lock" aria-hidden="true"></i></div>
       <p class="s006-empty__title">サインインが必要です</p>
       <p class="s006-empty__body">購入はウォレットの鍵で署名します。</p>
-      <a href="{{ kit_urls.dashboard }}" class="s006-btn s006-btn--primary mt-4">ウォレットへ</a>
+      <a href="{{ kit_urls.dashboard }}" class="s006-cta s006-cta--primary mt-4">ウォレットへ</a>
     </div>
 
     <div id="buy-main" class="mt-6">
@@ -69,7 +76,7 @@
           <p class="s006-empty__body">この出品は「{{ listing.status }}」です。</p>
         </div>
       {% else %}
-        <button type="button" id="buy-submit" class="s006-btn s006-btn--primary w-full">
+        <button type="button" id="buy-submit" class="s006-cta s006-cta--primary w-full">
           署名して購入する
         </button>
         <p class="s006-meta mt-3">
@@ -89,8 +96,8 @@
           <span id="buy-txid" class="s006-num block mt-2 break-all"></span>
         </p>
         <div class="flex gap-2 mt-4">
-          <a href="{{ kit_urls.nfts }}" class="s006-btn s006-btn--primary flex-1">自分の NFT</a>
-          <a href="{% url 'history' %}" class="s006-btn flex-1">売買の履歴</a>
+          <a href="{{ kit_urls.nfts }}" class="s006-cta s006-cta--primary flex-1">自分の NFT</a>
+          <a href="{% url 'history' %}" class="s006-cta s006-cta--ghost flex-1">売買の履歴</a>
         </div>
       </div>
     </section>

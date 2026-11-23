@@ -48,7 +48,7 @@
         if (OPEN.indexOf(listing.status) !== -1) {
           const button = document.createElement("button");
           button.type = "button";
-          button.className = "s006-btn ml-3";
+          button.className = "s006-cta s006-cta--ghost ml-3";
           button.textContent = "\u53D6\u308A\u4E0B\u3052\u308B";
           button.addEventListener("click", () => cancel(listing, button));
           item.appendChild(button);

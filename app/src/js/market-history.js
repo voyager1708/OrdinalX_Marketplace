@@ -38,6 +38,19 @@
         return String(row.confirmed_at || row.created_at || '').slice(0, 16).replace('T', ' ');
     }
 
+    /**
+     * サムネイル（§7.5）。市場の API を通す（運営 blocklist を効かせるため、
+     * ゲートウェイを直接参照しない）。無い作品は 404 なのでアイコンに戻す。
+     */
+    function thumbHtml(origin, icon) {
+        const safe = encodeURIComponent(origin || '');
+        if (!safe) return `<i class="bi bi-${icon}" aria-hidden="true"></i>`;
+        return `<img src="/market/api/v1/nft/${safe}/thumb" alt="" loading="lazy"`
+            + ' class="w-full h-full object-cover rounded-lg"'
+            + ` onerror="this.replaceWith(Object.assign(document.createElement('i'),`
+            + ` {className: 'bi bi-${icon}'}))">`;
+    }
+
     function render(rows, kind) {
         const host = $('history-list');
         if (!rows.length) {
@@ -59,9 +72,10 @@
             const note = kind === 'sell'
                 ? `手数料 ${money(row.fee_satoshis)} sat を差し引き`
                 : `うち市場手数料 ${money(row.fee_satoshis)} sat`;
+            const icon = kind === 'buy' ? 'bag-check' : 'cash-coin';
             item.innerHTML =
-                '<div class="s006-tx__icon">'
-                + `<i class="bi bi-${kind === 'buy' ? 'bag-check' : 'cash-coin'}" aria-hidden="true"></i></div>`
+                '<div class="s006-tx__icon overflow-hidden">'
+                + `${thumbHtml(row.nft_origin, icon)}</div>`
                 + '<div class="s006-tx__body">'
                 + `<p class="s006-tx__title">${escapeHtml(row.work_title || row.nft_origin)}</p>`
                 + `<p class="s006-meta">${escapeHtml(LABELS[row.status] || row.status)}`
@@ -81,8 +95,8 @@
 
     async function load(kind) {
         current = kind;
-        $('history-tab-buy').classList.toggle('is-active', kind === 'buy');
-        $('history-tab-sell').classList.toggle('is-active', kind === 'sell');
+        $('history-tab-buy').classList.toggle('s006-cta--primary', kind === 'buy');
+        $('history-tab-sell').classList.toggle('s006-cta--primary', kind === 'sell');
         $('history-tab-buy').setAttribute('aria-selected', String(kind === 'buy'));
         $('history-tab-sell').setAttribute('aria-selected', String(kind === 'sell'));
 

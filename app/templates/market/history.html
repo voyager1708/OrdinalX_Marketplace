@@ -27,18 +27,29 @@
       </a>
     </div>
 
-    {# 切り替え。既定は「買った」 #}
+    {% comment %}
+    切り替え。既定は「買った」。
+
+    選択側は **`s006-cta--primary`** にする。`is-active` はキットの CSS に
+    実体が無く（`.s006-tabbar__item.is-active` だけ）、**見た目が変わらないので
+    どちらを選んでいるか分からなかった**（2026-11-23 の指摘）。
+    {% endcomment %}
     <div class="flex gap-2 mb-4" role="tablist">
-      <button type="button" id="history-tab-buy" class="s006-btn flex-1 is-active"
-              role="tab" aria-selected="true">買った</button>
-      <button type="button" id="history-tab-sell" class="s006-btn flex-1"
-              role="tab" aria-selected="false">売れた</button>
+      <button type="button" id="history-tab-buy"
+              class="s006-cta s006-cta--primary flex-1"
+              role="tab" aria-selected="true">
+        <i class="bi bi-bag-check me-1" aria-hidden="true"></i>買った
+      </button>
+      <button type="button" id="history-tab-sell" class="s006-cta flex-1"
+              role="tab" aria-selected="false">
+        <i class="bi bi-cash-coin me-1" aria-hidden="true"></i>売れた
+      </button>
     </div>
 
     <div id="history-signin" class="s006-empty hidden">
       <div class="s006-empty__icon"><i class="bi bi-person-lock" aria-hidden="true"></i></div>
       <p class="s006-empty__title">サインインが必要です</p>
-      <a href="{{ kit_urls.dashboard }}" class="s006-btn s006-btn--primary mt-4">ウォレットへ</a>
+      <a href="{{ kit_urls.dashboard }}" class="s006-cta s006-cta--primary mt-4">ウォレットへ</a>
     </div>
 
     <div id="history-list">

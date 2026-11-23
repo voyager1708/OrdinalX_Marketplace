@@ -31,7 +31,7 @@
       <div class="s006-empty__icon"><i class="bi bi-person-lock" aria-hidden="true"></i></div>
       <p class="s006-empty__title">サインインが必要です</p>
       <p class="s006-empty__body">出品はウォレットの鍵で署名します。</p>
-      <a href="{{ kit_urls.dashboard }}" class="s006-btn s006-btn--primary mt-4">ウォレットへ</a>
+      <a href="{{ kit_urls.dashboard }}" class="s006-cta s006-cta--primary mt-4">ウォレットへ</a>
     </div>
 
     <div id="sell-main">
@@ -62,7 +62,7 @@
 
       {# ③ 署名して出品 #}
       <section class="mt-6">
-        <button type="button" id="sell-submit" class="s006-btn s006-btn--primary w-full" disabled>
+        <button type="button" id="sell-submit" class="s006-cta s006-cta--primary w-full" disabled>
           署名して出品する
         </button>
         <p id="sell-status" class="s006-meta mt-3" role="status" aria-live="polite"></p>
@@ -78,7 +78,7 @@
             チェーンに載ると板に並びます（数分かかります）。
             <span id="sell-txid" class="s006-num block mt-2 break-all"></span>
           </p>
-          <a href="{% url 'mine' %}" class="s006-btn s006-btn--primary mt-4">自分の出品を見る</a>
+          <a href="{% url 'mine' %}" class="s006-cta s006-cta--primary mt-4">自分の出品を見る</a>
         </div>
       </section>
     </div>

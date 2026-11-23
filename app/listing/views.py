@@ -10,6 +10,8 @@ success/error だけを通して返す（dict を直に組むと FE の unwrap()
 
 from __future__ import annotations
 
+import logging
+
 import base64
 from datetime import datetime, timezone
 
@@ -32,6 +34,8 @@ from yp_marketplace.api.throttles import (
     MarketSubmitRateThrottle,
     MarketThumbRateThrottle,
 )
+
+logger = logging.getLogger('market.views')
 
 DEFAULT_PAGE_SIZE = 24
 MAX_PAGE_SIZE = 100
@@ -147,6 +151,17 @@ class NftThumbAPIView(PublicAPIView):
             return error('not found', ErrorCode.NOT_FOUND, 404)
 
         cache_row = NftCache.objects.filter(nft_origin=origin).first()
+
+        # 無ければ**その場で取りに行く**（§7.5）。`sync_nft_cache` を待つと、
+        # 出品した直後の板がいつまでもアイコンのままになる。一度でも試した
+        # ものは `fetched_at` が立つので、毎回ゲートウェイへは行かない。
+        if cache_row is None or (not cache_row.thumb and cache_row.fetched_at is None):
+            from chain.thumbs import fetch_and_store
+            try:
+                cache_row = fetch_and_store(origin) or cache_row
+            except Exception:              # noqa: BLE001 — 画像が無いのは致命傷でない
+                logger.warning('thumbnail fetch failed for %s', origin[:20])
+
         if cache_row is None or not cache_row.thumb:
             return error('no thumbnail for this nft', ErrorCode.NOT_FOUND, 404)
 
