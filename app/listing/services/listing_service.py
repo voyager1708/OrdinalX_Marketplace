@@ -260,6 +260,10 @@ def submit_listing(*, principal: int, token: str, template_id: str,
         raise
 
     txid = (result or {}).get('txid') or verified['txid']
+    # BE はチェーンの状態をそのまま返す。`DOUBLE_SPEND_ATTEMPTED` や
+    # `SEEN_IN_ORPHAN_MEMPOOL` でも **tx はネットワークに在る**ので、
+    # 失敗にせず pending として記録し、reconcile に確定させる（§11）。
+    broadcast_status = str((result or {}).get('broadcast_status') or '')
 
     with transaction.atomic():
         row.consumed_at = timezone.now()
@@ -274,10 +278,13 @@ def submit_listing(*, principal: int, token: str, template_id: str,
 
         ListingEvent.objects.create(listing=listing, template=row,
                                     kind=EventKind.BROADCAST_OK, principal=principal,
-                                    txid=txid)
+                                    txid=txid,
+                                    detail={'broadcast_status': broadcast_status})
 
-    audit.info('BROADCAST_OK listing=%s txid=%s', listing.id, txid)
+    audit.info('BROADCAST_OK listing=%s txid=%s status=%s',
+               listing.id, txid, broadcast_status)
     return {'listing_id': listing.id, 'status': listing.status,
+            'broadcast_status': broadcast_status,
             'txid': txid, 'listed_outpoint': listing.listed_outpoint}
 
 

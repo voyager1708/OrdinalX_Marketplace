@@ -116,6 +116,10 @@
           $("sell-main").classList.add("hidden");
           $("sell-done").classList.remove("hidden");
           $("sell-txid").textContent = result.txid || "";
+          const chainStatus = String(result.broadcast_status || "");
+          if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
+            fail(`\u653E\u9001\u306F\u3055\u308C\u307E\u3057\u305F\u304C\u3001\u30C1\u30A7\u30FC\u30F3\u4E0A\u306E\u72B6\u614B\u306F ${chainStatus} \u3067\u3059\u3002\u78BA\u5B9A\u3059\u308B\u307E\u3067\u677F\u306B\u306F\u51FA\u307E\u305B\u3093\u3002`);
+          }
         });
       } catch (error) {
         status("");

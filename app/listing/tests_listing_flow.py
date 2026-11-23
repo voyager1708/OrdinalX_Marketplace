@@ -298,3 +298,47 @@ class BackendTemplateIdTests(TestCase):
                 principal=PRINCIPAL, token=TOKEN,
                 template_id=data['template_id'], signed_transaction_hex=signed)
         self.assertFalse(bc.called, '控えが無いのに BE を叩いている')
+
+
+@override_settings(MARKET_ENV='dev', MARKET_DEV_PRINCIPALS=[str(PRINCIPAL)],
+                   BE_API_BASE_URL='http://be.invalid:8002')
+class BroadcastStatusTests(TestCase):
+    """
+    BE が返すチェーンの状態を**握り潰さない**（2026-11-23 の事故）。
+
+    `DOUBLE_SPEND_ATTEMPTED` や `SEEN_IN_ORPHAN_MEMPOOL` でも tx はネットワークに
+    在るので、失敗にせず pending として記録し、reconcile に確定させる（§11）。
+    握り潰すと、**チェーンに出た tx の txid が記録から消える**。
+    """
+
+    def _submit(self, broadcast_status):
+        with mock.patch('listing.be_client.BackendClient.nft_script_template') as be:
+            be.side_effect = lambda **kw: _fake_template(kw['recipient_locking_script'])
+            draft = listing_service.create_listing_draft(
+                principal=PRINCIPAL, token=TOKEN, nft_origin=NFT_ORIGIN,
+                price_satoshis=PRICE, payout_script=PAYOUT_SCRIPT,
+                cancel_pubkey=_cancel_pubkey())
+        signed = _signed_tx_hex(draft['ordlock_script_hex'])
+        with mock.patch('listing.be_client.BackendClient.broadcast') as bc:
+            bc.return_value = {'txid': 'ab' * 32, 'broadcast_status': broadcast_status}
+            return listing_service.submit_listing(
+                principal=PRINCIPAL, token=TOKEN, template_id=draft['template_id'],
+                signed_transaction_hex=signed)
+
+    def test_a_warning_status_is_recorded_as_pending(self):
+        result = self._submit('DOUBLE_SPEND_ATTEMPTED')
+        self.assertEqual(result['status'], ListingStatus.PENDING)
+        self.assertEqual(result['broadcast_status'], 'DOUBLE_SPEND_ATTEMPTED')
+        listing = Listing.objects.get(id=result['listing_id'])
+        self.assertEqual(listing.listing_txid, 'ab' * 32, 'txid を落としている')
+
+    def test_the_status_is_kept_in_the_audit_trail(self):
+        result = self._submit('SEEN_IN_ORPHAN_MEMPOOL')
+        event = ListingEvent.objects.get(listing_id=result['listing_id'],
+                                         kind=EventKind.BROADCAST_OK)
+        self.assertEqual(event.detail['broadcast_status'], 'SEEN_IN_ORPHAN_MEMPOOL')
+
+    def test_a_normal_broadcast_still_works(self):
+        result = self._submit('SEEN_ON_NETWORK')
+        self.assertEqual(result['status'], ListingStatus.PENDING)
+        self.assertEqual(result['broadcast_status'], 'SEEN_ON_NETWORK')

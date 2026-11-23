@@ -151,6 +151,13 @@
                 $('sell-main').classList.add('hidden');
                 $('sell-done').classList.remove('hidden');
                 $('sell-txid').textContent = result.txid || '';
+                // チェーンの状態をそのまま見せる。`DOUBLE_SPEND_ATTEMPTED` などは
+                // 「出たが確定していない」ので、黙って成功に見せない
+                const chainStatus = String(result.broadcast_status || '');
+                if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
+                    fail(`放送はされましたが、チェーン上の状態は ${chainStatus} です。`
+                        + '確定するまで板には出ません。');
+                }
             });
         } catch (error) {
             status('');
