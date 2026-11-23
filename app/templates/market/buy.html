@@ -88,7 +88,10 @@
           作品はウォレットに入ります（反映まで数分かかります）。
           <span id="buy-txid" class="s006-num block mt-2 break-all"></span>
         </p>
-        <a href="{{ kit_urls.nfts }}" class="s006-btn s006-btn--primary mt-4">自分の NFT を見る</a>
+        <div class="flex gap-2 mt-4">
+          <a href="{{ kit_urls.nfts }}" class="s006-btn s006-btn--primary flex-1">自分の NFT</a>
+          <a href="{% url 'history' %}" class="s006-btn flex-1">売買の履歴</a>
+        </div>
       </div>
     </section>
   </div>

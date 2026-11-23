@@ -25,6 +25,9 @@
       </div>
       <div class="flex items-center gap-1">
         {# 出品と自分の出品へ。認証が要る画面なので、押してから案内する #}
+        <a href="{% url 'history' %}" class="s006-tap rounded-full" aria-label="売買の履歴">
+          <i class="bi bi-clock-history text-xl" aria-hidden="true"></i>
+        </a>
         <a href="{% url 'mine' %}" class="s006-tap rounded-full" aria-label="自分の出品">
           <i class="bi bi-list-check text-xl" aria-hidden="true"></i>
         </a>

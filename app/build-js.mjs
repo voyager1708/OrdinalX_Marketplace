@@ -34,6 +34,7 @@ const OWN = [
    'market-sell.js',
    'market-mine.js',
    'market-buy.js',
+   'market-history.js',
 ];
 
 const COMMON = {

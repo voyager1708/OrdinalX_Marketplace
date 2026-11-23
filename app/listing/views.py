@@ -323,6 +323,39 @@ class MyPurchasesAPIView(AuthenticatedAPIView):
             'status': row.status,
             'txid': row.txid or '',
             'created_at': row.created_at.isoformat(),
+            'confirmed_at': row.confirmed_at.isoformat() if row.confirmed_at else '',
+        } for row in rows]})
+
+
+class MySalesAPIView(AuthenticatedAPIView):
+    """
+    自分が**売った**ぶん（§6）。買い手側の `me/purchases` と対になる。
+
+    売上は OrdLock に焼き込まれた payout がそのまま入るので、ここで数えるのは
+    「市場の記録として何が成約したか」。最終的な正は常にチェーンで、
+    状態は `reconcile_listings` が上書きする（§11）。
+    """
+
+    @extend_schema(summary='自分の売上', tags=['market'])
+    def get(self, request):
+        rows = (Purchase.objects
+                .filter(listing__seller_principal=self.principal_id(request),
+                        market_env=_market_env())
+                .select_related('listing', 'listing__work')
+                .order_by('-created_at')[:DEFAULT_PAGE_SIZE])
+        return success({'sales': [{
+            'id': row.id,
+            'listing_id': row.listing_id,
+            'work_title': getattr(row.listing.work, 'title', '') or '',
+            'nft_origin': row.listing.nft_origin,
+            'paid_satoshis': row.paid_satoshis,
+            'fee_satoshis': row.fee_satoshis,
+            # 売り手の手取り（市場手数料は売上から引く。§10）
+            'net_satoshis': max(0, row.paid_satoshis - row.fee_satoshis),
+            'status': row.status,
+            'txid': row.txid or '',
+            'created_at': row.created_at.isoformat(),
+            'confirmed_at': row.confirmed_at.isoformat() if row.confirmed_at else '',
         } for row in rows]})
 
 

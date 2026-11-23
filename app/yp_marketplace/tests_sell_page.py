@@ -199,3 +199,32 @@ class UnlockKeyResolutionTests(SimpleTestCase):
     def test_the_fix_is_built(self):
         self.assertTrue('resolveLocalKey' in self.BUILT.read_text(),
                         'ビルドが古い（本番だけ直っていない状態になる）')
+
+
+@skip_without_kit
+class HistoryPageTests(TestCase):
+    """売買の履歴（§6）。買った / 売れた を 1 画面で。"""
+
+    def setUp(self):
+        self.url = reverse('history')
+        self.html = self.client.get(self.url).content.decode()
+
+    def test_page_is_served(self):
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+
+    def test_it_loads_the_controller(self):
+        for script in ('market-sign', 'market-history'):
+            self.assertTrue(f'js/{script}' in self.html, f'{script} を読んでいない')
+
+    def test_it_has_both_tabs(self):
+        for hook in ('history-tab-buy', 'history-tab-sell', 'history-list',
+                     'history-signin', 'history-error'):
+            self.assertTrue(f'id="{hook}"' in self.html, f'{hook} が無い')
+
+    def test_it_says_the_chain_is_the_source_of_truth(self):
+        """市場の記録は影。txid から確かめられることを明示する。"""
+        self.assertTrue('正はチェーン側' in self.html)
+
+    def test_the_board_links_to_it(self):
+        board = self.client.get(reverse('index')).content.decode()
+        self.assertTrue(reverse('history') in board, '板から履歴へ行けない')

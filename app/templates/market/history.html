@@ -1,0 +1,61 @@
+{% extends "components/wallet-base.html" %}
+{% comment %}
+売買履歴（Specification.md §6）。
+
+「買った」と「売れた」を 1 画面で見る。板やウォレットの履歴と違い、
+ここは**市場の記録**を見せる場所で、正は常にチェーン側にある
+（状態は reconcile_listings が上書きする。§11）。だから各行に txid を出し、
+チェーンで確かめられるようにする。
+
+中身は `market-history.js` が 2 つの API から描く:
+  /market/api/v1/me/purchases（買った）
+  /market/api/v1/me/sales    （売れた）
+{% endcomment %}
+{% load static %}
+
+{% block content %}
+  <div class="s006-card sm:max-w-[560px] mx-auto mt-10 s006-fade-in">
+    <div class="gaudi-mosaic -mt-1 mb-5" aria-hidden="true"></div>
+
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <p class="s006-eyebrow">Marketplace</p>
+        <h1 class="s006-sub font-semibold">売買の履歴</h1>
+      </div>
+      <a href="{% url 'index' %}" class="s006-tap rounded-full" aria-label="板へ戻る">
+        <i class="bi bi-arrow-left text-xl" aria-hidden="true"></i>
+      </a>
+    </div>
+
+    {# 切り替え。既定は「買った」 #}
+    <div class="flex gap-2 mb-4" role="tablist">
+      <button type="button" id="history-tab-buy" class="s006-btn flex-1 is-active"
+              role="tab" aria-selected="true">買った</button>
+      <button type="button" id="history-tab-sell" class="s006-btn flex-1"
+              role="tab" aria-selected="false">売れた</button>
+    </div>
+
+    <div id="history-signin" class="s006-empty hidden">
+      <div class="s006-empty__icon"><i class="bi bi-person-lock" aria-hidden="true"></i></div>
+      <p class="s006-empty__title">サインインが必要です</p>
+      <a href="{{ kit_urls.dashboard }}" class="s006-btn s006-btn--primary mt-4">ウォレットへ</a>
+    </div>
+
+    <div id="history-list">
+      <div class="s006-skel s006-skel--line" aria-hidden="true"></div>
+      <div class="s006-skel s006-skel--line" aria-hidden="true"></div>
+      <p class="s006-meta sr-only">履歴を読み込んでいます</p>
+    </div>
+
+    <p id="history-error" class="s006-meta text-red-600 mt-2 hidden" role="alert"></p>
+    <p class="s006-meta mt-4">
+      金額はすべて satoshi。<b>正はチェーン側</b>で、ここは市場の記録です。
+      txid から取引そのものを確かめられます。
+    </p>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{% static 'js/market-sign.js' %}" defer></script>
+  <script src="{% static 'js/market-history.js' %}" defer></script>
+{% endblock %}

@@ -94,3 +94,9 @@ class MarketBuyView(TemplateView):
         context['listing'] = listing
         context['fee_percent'] = listing.fee_bps / 100
         return context
+
+
+class MarketHistoryView(TemplateView):
+    """`/market/history` — 売買の履歴（§6）。買った / 売れた を 1 画面で。"""
+
+    template_name = 'market/history.html'

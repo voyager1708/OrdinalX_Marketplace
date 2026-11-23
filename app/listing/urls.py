@@ -23,5 +23,6 @@ urlpatterns = [
 
     path('me/listings', views.MyListingsAPIView.as_view(), name='my-listings'),
     path('me/purchases', views.MyPurchasesAPIView.as_view(), name='my-purchases'),
+    path('me/sales', views.MySalesAPIView.as_view(), name='my-sales'),
     path('me/nfts', views.MyNftsAPIView.as_view(), name='my-nfts'),
 ]

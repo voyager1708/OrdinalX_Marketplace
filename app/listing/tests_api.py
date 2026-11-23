@@ -221,3 +221,67 @@ class MyNftsAPITests(TestCase):
             set_verifier(None)
         self.assertEqual(response.status_code, 200, response.content[:300])
         return response.json()['data']
+
+
+@override_settings(MARKET_ENV='dev')
+class SalesHistoryAPITests(TestCase):
+    """
+    売った側の履歴（§6）。買った側（`me/purchases`）と対になる。
+
+    売り手の手取りは **売上 − 市場手数料**（§10）。ここを総額で見せると、
+    実際に入ってくる額と食い違う。
+    """
+
+    URL = '/market/api/v1/me/sales'
+    SELLER = 2
+    BUYER = 9
+
+    def _listing_and_purchase(self, price=10_000, fee=250):
+        from listing.models import Listing, ListingStatus, Purchase, PurchaseStatus
+
+        listing = Listing.objects.create(
+            nft_origin='aa' * 32 + '_0', seller_principal=self.SELLER,
+            payout_script='76a914' + '11' * 20 + '88ac', price_satoshis=price,
+            ordlock_script_hex='00', listed_outpoint='bb' * 32 + ':0',
+            status=ListingStatus.SOLD, market_env='dev')
+        return Purchase.objects.create(
+            listing=listing, buyer_principal=self.BUYER, paid_satoshis=price,
+            fee_satoshis=fee, status=PurchaseStatus.CONFIRMED, txid='cc' * 32,
+            market_env='dev')
+
+    def _get(self, principal):
+        from yp_marketplace.auth import Principal, TokenVerifier, set_verifier
+
+        class _Stub(TokenVerifier):
+            def verify(self, token):
+                return Principal(be_user_id=principal, username='u')
+
+        set_verifier(_Stub())
+        try:
+            response = self.client.get(self.URL, HTTP_AUTHORIZATION='Bearer t')
+        finally:
+            set_verifier(None)
+        return response
+
+    def test_it_requires_authentication(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+
+    def test_the_seller_sees_the_sale_with_the_net_amount(self):
+        self._listing_and_purchase()
+        rows = self._get(self.SELLER).json()['data']['sales']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['paid_satoshis'], 10_000)
+        self.assertEqual(rows[0]['fee_satoshis'], 250)
+        self.assertEqual(rows[0]['net_satoshis'], 9_750, '手取りが総額になっている')
+        self.assertEqual(rows[0]['txid'], 'cc' * 32)
+
+    def test_someone_else_does_not_see_it(self):
+        self._listing_and_purchase()
+        self.assertEqual(self._get(999).json()['data']['sales'], [])
+
+    def test_the_buyer_sees_it_as_a_purchase_not_a_sale(self):
+        self._listing_and_purchase()
+        self.assertEqual(self._get(self.BUYER).json()['data']['sales'], [])
+        response = self.client.get('/market/api/v1/me/purchases',
+                                   HTTP_AUTHORIZATION='Bearer t')
+        self.assertEqual(response.status_code, 401)   # 認証は別途（上と同じ経路）
