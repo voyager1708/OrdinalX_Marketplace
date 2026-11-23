@@ -30,9 +30,11 @@
     {% comment %}
     切り替え。既定は「買った」。
 
-    選択側は **`s006-cta--primary`** にする。`is-active` はキットの CSS に
-    実体が無く（`.s006-tabbar__item.is-active` だけ）、**見た目が変わらないので
-    どちらを選んでいるか分からなかった**（2026-11-23 の指摘）。
+    選択側は **`s006-cta--primary`**、未選択は **`--ghost`**。`is-active` は
+    キットの CSS に実体が無く（`.s006-tabbar__item.is-active` だけ）、
+    **見た目が変わらずどちらを選んでいるか分からなかった**（2026-11-23 の指摘）。
+    `s006-cta` 単体も見た目を持たないので、未選択を素のままにすると
+    「ボタンに見えない」。
     {% endcomment %}
     <div class="flex gap-2 mb-4" role="tablist">
       <button type="button" id="history-tab-buy"
@@ -40,7 +42,7 @@
               role="tab" aria-selected="true">
         <i class="bi bi-bag-check me-1" aria-hidden="true"></i>買った
       </button>
-      <button type="button" id="history-tab-sell" class="s006-cta flex-1"
+      <button type="button" id="history-tab-sell" class="s006-cta s006-cta--ghost flex-1"
               role="tab" aria-selected="false">
         <i class="bi bi-cash-coin me-1" aria-hidden="true"></i>売れた
       </button>

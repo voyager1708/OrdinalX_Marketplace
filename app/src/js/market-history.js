@@ -95,8 +95,12 @@
 
     async function load(kind) {
         current = kind;
-        $('history-tab-buy').classList.toggle('s006-cta--primary', kind === 'buy');
-        $('history-tab-sell').classList.toggle('s006-cta--primary', kind === 'sell');
+        // 選択は primary、未選択は ghost。どちらも実体のあるクラス
+        for (const [id, mine] of [['history-tab-buy', kind === 'buy'],
+                                  ['history-tab-sell', kind === 'sell']]) {
+            $(id).classList.toggle('s006-cta--primary', mine);
+            $(id).classList.toggle('s006-cta--ghost', !mine);
+        }
         $('history-tab-buy').setAttribute('aria-selected', String(kind === 'buy'));
         $('history-tab-sell').setAttribute('aria-selected', String(kind === 'sell'));
 
