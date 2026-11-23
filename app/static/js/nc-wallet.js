@@ -17518,6 +17518,12 @@ zoo`.split("\n"));
     seed.fill(0);
     return { mnemonic, xpub };
   }
+  function xpubFromMnemonic(mnemonic) {
+    const seed = mnemonicToSeedSync(String(mnemonic).trim(), "");
+    const xpub = HDKey.fromMasterSeed(seed).publicExtendedKey;
+    seed.fill(0);
+    return xpub;
+  }
   function signXpubProof(mnemonic, xpub) {
     const master = HD.fromSeed(Mnemonic.fromString(mnemonic.trim()).toSeed());
     const priv = master.derive("m/0/0").privKey;
@@ -17613,23 +17619,30 @@ zoo`.split("\n"));
     if (!rec) throw new Error("no-local-key");
     return decryptFromBlob(rec, backupPassword);
   }
-  window.NcWallet = {
-    generateWallet,
-    storeEncrypted,
-    storeBlob,
-    hasLocalKey,
-    loadMnemonic,
-    identity,
-    resolveKey,
-    resolveLocalKey,
-    encryptToBlob,
-    decryptFromBlob,
-    signXpubProof,
-    readBio,
-    writeBio,
-    clearBio,
-    isSupported
-  };
+  if (typeof window !== "undefined") {
+    window.NcWallet = {
+      generateWallet,
+      xpubFromMnemonic,
+      storeEncrypted,
+      storeBlob,
+      hasLocalKey,
+      loadMnemonic,
+      identity,
+      resolveKey,
+      resolveLocalKey,
+      encryptToBlob,
+      decryptFromBlob,
+      signXpubProof,
+      readBio,
+      writeBio,
+      clearBio,
+      isSupported,
+      // 取り込み画面（S019）が 12 語を**保存する前に**検証するために要る。
+      // ここに出していないと呼ぶ側が「語数だけ数える」に落ち、綴り違いを拾えない
+      validateMnemonic,
+      wordlist
+    };
+  }
 })();
 /*! Bundled license information:
 

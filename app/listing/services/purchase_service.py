@@ -145,14 +145,13 @@ def _as_template_input(utxo: Dict[str, Any]) -> Dict[str, Any]:
 def create_purchase_draft(*, principal: int, token: str, listing_id: int,
                           receive_script: str) -> Dict[str, Any]:
     """購入の未署名テンプレートを作る。"""
-    try:
-        receive_raw = bytes.fromhex(receive_script)
-    except ValueError:
-        raise InvalidRequestError('receive_script must be hex') from None
-    if not receive_raw:
-        raise InvalidRequestError('receive_script must not be empty')
-
     client = BackendClient(token)
+
+    # 受取先は **BE の NFT 受信アドレス**（§8.3）。端末の言い値は使わない。
+    # BE が知らないアドレスへ渡すと、成約後に再紐付けできず
+    # **買い手のウォレットから NFT が消える**。端末は返ってくる導出経路
+    # （`m/3/n`）を自分で導出して確かめる（キットの `verifyPurchaseDraft`）。
+    receive_raw, receive_path = _buyer_receive_output(client, receive_script)
 
     with transaction.atomic():
         listing = (Listing.objects
@@ -174,8 +173,6 @@ def create_purchase_draft(*, principal: int, token: str, listing_id: int,
         if decoded is None:
             raise MarketError('the stored listing script is not an OrdLock v2 listing',
                               ErrorCode.INTERNAL_ERROR, 500)
-
-        _assert_be_knows_the_receive_address(client, receive_raw)
 
         price = decoded.price_satoshis
         fee_script = _fee_script()
@@ -248,6 +245,7 @@ def create_purchase_draft(*, principal: int, token: str, listing_id: int,
         'ordlock_script_hex': listing.ordlock_script_hex,
         'listing_input_index': LISTING_INPUT_INDEX,
         'receive_vout': ORDINAL_VOUT,
+        'receive': receive_path,
         'payout_vout': PAYOUT_VOUT,
         'expires_at': row.expires_at.isoformat(),
         # 端末の検証は BE の NC と同じ形で回す（§8.4）
@@ -274,37 +272,46 @@ def _assert_not_reserved(listing: Listing) -> None:
                           ErrorCode.PURCHASE_IN_PROGRESS, 409)
 
 
-def _assert_be_knows_the_receive_address(client: BackendClient, receive: bytes) -> None:
+def _buyer_receive_output(client: BackendClient,
+                          requested: Optional[str] = None):
     """
-    受取先が **BE の知っているアドレス**か確かめる（§8.3 の警告）。
+    買い手が ordinal を受け取る script と、その導出経路を BE から取る（§8.3）。
 
-    知らないアドレスへ渡すと、成約後に BE が NFT を再紐付けできず
-    **買い手のウォレットから NFT が消える**。端末が自分で導出した受取先でも、
-    BE が知らなければ同じことなので、ここで止める。
+    **必ず BE の NFT 受信アドレス**（`m/3/n`・`LEGACY_NFT`）を使う。BE が知らない
+    アドレスへ渡すと、成約後に `check_legacy_nft_addresses()` が再紐付けできず
+    **買い手のウォレットから NFT が消える**。
+
+    端末が別の経路（例: お釣りの `m/1/0`）を送ってきても**採らない**。代わりに
+    経路を返すので、端末はそれを自分で導出して「自分のものか」を確かめられる。
+    アドレスの文字列を渡すだけでは、端末は検算のしようがない。
     """
     from bsv.utils import address_to_public_key_hash
 
-    if len(receive) != 25 or not receive.startswith(b'\x76\xa9\x14'):
-        raise InvalidRequestError('receive_script must be a P2PKH script')
-    pkh = receive[3:23]
+    known = client.nft_legacy_addresses() or {}
+    rows = known.get('addresses') if isinstance(known, dict) else None
+    if not rows:
+        raise MarketError(
+            'the wallet backend did not return an NFT receive address with its '
+            'derivation path; the purchase cannot be verified on the device',
+            ErrorCode.UPSTREAM_ERROR, 502)
 
+    row = rows[0]
+    address = str(row.get('address') or '')
     try:
-        known = client.nft_legacy_addresses()
-    except MarketError:
-        raise
-    addresses = known.get('Address') if isinstance(known, dict) else known
-    if isinstance(addresses, str):
-        addresses = [addresses]
-    for address in addresses or []:
-        try:
-            if address_to_public_key_hash(str(address)) == pkh:
-                return
-        except Exception:                 # noqa: BLE001 — 形の違う行は無視
-            continue
-    raise MarketError(
-        'the receive address is not one the wallet backend knows; '
-        'the NFT would disappear from your wallet after the purchase',
-        ErrorCode.INVALID_REQUEST, 400)
+        script = p2pkh(address_to_public_key_hash(address))
+    except Exception:                      # noqa: BLE001
+        raise MarketError('the NFT receive address from the backend is malformed',
+                          ErrorCode.UPSTREAM_ERROR, 502) from None
+
+    if requested and str(requested).lower() != script.hex():
+        logger.info('buyer asked for a different receive script; using the '
+                    'backend NFT address instead')
+    return script, {
+        'address': address,
+        'change': row.get('change'),
+        'change_index': row.get('change_index'),
+        'path': row.get('path'),
+    }
 
 
 def _unsigned_tx_hex(inputs: List[Dict[str, Any]],

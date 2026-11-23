@@ -65,12 +65,15 @@
                 status('市場にテンプレートを作らせています…');
                 const draft = await window.MarketSign.api('/market/api/v1/purchases/draft', {
                     listing_id: id,
+                    // 受取先は市場が BE から取る（§8.3）。ここは参考値
                     receive_script: keys.payoutScriptHex,
                 });
 
                 status('テンプレートを端末で検証しています…');
+                // 受取先は **返ってきた経路を自分で導出**して確かめる。
+                // 市場が示したアドレスを鵜呑みにしない（§8.4）
                 window.NcListing.verifyPurchaseDraft(draft, {
-                    receiveScriptHex: keys.payoutScriptHex,
+                    mnemonic: mnemonic,
                     priceSatoshis: priceSatoshis(),
                     feeBps: feeBps(),
                     maxMinerFeeSatoshis: MAX_MINER_FEE_SATOSHIS,

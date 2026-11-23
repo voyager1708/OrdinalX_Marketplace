@@ -21617,7 +21617,24 @@ ${inputLines}
     if (Number(ordinal.satoshis) !== 1) {
       throw new Error("nc-listing: output 0 is not 1 satoshi");
     }
-    if (String(ordinal.locking_script).toLowerCase() !== String(expect.receiveScriptHex).toLowerCase()) {
+    let expectedReceive = expect.receiveScriptHex;
+    if (expect.mnemonic && draft.receive) {
+      const derived = deriveP2pkhAt(
+        expect.mnemonic,
+        draft.receive.change,
+        draft.receive.change_index
+      );
+      if (draft.receive.address && derived.address !== draft.receive.address) {
+        throw new Error(
+          `nc-listing: ${draft.receive.path} derives ${derived.address}, not the ${draft.receive.address} the market claims`
+        );
+      }
+      expectedReceive = derived.scriptHex;
+    }
+    if (!expectedReceive) {
+      throw new Error("nc-listing: nothing to check the receive output against");
+    }
+    if (String(ordinal.locking_script).toLowerCase() !== String(expectedReceive).toLowerCase()) {
       throw new Error("nc-listing: the ordinal would not come to your address");
     }
     const listing = decode(draft.ordlock_script_hex);
@@ -21686,6 +21703,14 @@ ${inputLines}
       payoutScriptHex: utils_exports.toHex(p2pkh(utils_exports.toArray(Hash_exports.hash160(pub.encode(true)), void 0))),
       address: pub.toAddress(),
       _priv: priv
+    };
+  }
+  function deriveP2pkhAt(mnemonic, change, index) {
+    const master = HD.fromSeed(Mnemonic.fromString(String(mnemonic).trim()).toSeed());
+    const pub = master.derive(`m/${Number(change)}/${Number(index)}`).privKey.toPublicKey();
+    return {
+      address: pub.toAddress(),
+      scriptHex: utils_exports.toHex(p2pkh(Hash_exports.hash160(pub.encode(true))))
     };
   }
   async function signCancel(draft, mnemonic, expect = {}) {

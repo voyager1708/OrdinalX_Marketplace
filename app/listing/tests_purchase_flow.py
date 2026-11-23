@@ -58,16 +58,23 @@ def _utxos(satoshis=200_000):
     }]}
 
 
-def _draft(listing, receive=None, utxos=None, addresses=None):
-    from bsv.utils import address_to_public_key_hash  # noqa: F401 (import 可能性の確認)
+BUYER_ADDRESS = '1GpryYtQeUB69gcDj61BzPzNQ3jpBtq8mw'
 
+
+def _nft_addresses():
+    """BE が返す NFT 受信アドレス（導出経路つき。S009 §8.3）。"""
+    return {'Address': BUYER_ADDRESS,
+            'addresses': [{'address': BUYER_ADDRESS, 'change': 3,
+                           'change_index': 1, 'path': 'm/3/1'}]}
+
+
+def _draft(listing, receive=None, utxos=None, addresses=None):
     receive_script = receive or p2pkh(BUYER_PKH).hex()
     patches = [
         mock.patch('listing.be_client.BackendClient.list_utxos',
                    return_value=utxos or _utxos()),
-        mock.patch('listing.services.purchase_service'
-                   '._assert_be_knows_the_receive_address',
-                   side_effect=(addresses if addresses else lambda *a, **k: None)),
+        mock.patch('listing.be_client.BackendClient.nft_legacy_addresses',
+                   return_value=_nft_addresses() if addresses is None else addresses),
     ]
     for patch in patches:
         patch.start()
@@ -85,12 +92,15 @@ def _draft(listing, receive=None, utxos=None, addresses=None):
 class PurchaseDraftTests(TestCase):
     def test_the_output_order_follows_v1(self):
         """0 = 買い手の ordinal / 1 = 売り手への払い（位置が固定）。"""
+        from bsv.utils import address_to_public_key_hash
+
         listing = _listing()
         draft = _draft(listing)
         outputs = draft['template']['outputs']
 
         self.assertEqual(outputs[0]['satoshis'], 1)
-        self.assertEqual(outputs[0]['locking_script'], p2pkh(BUYER_PKH).hex())
+        self.assertEqual(outputs[0]['locking_script'],
+                         p2pkh(address_to_public_key_hash(BUYER_ADDRESS)).hex())
         self.assertEqual(outputs[1]['satoshis'], PRICE)
         self.assertEqual(outputs[1]['locking_script'], p2pkh(SELLER_PKH).hex())
         self.assertEqual(draft['receive_vout'], 0)
@@ -168,25 +178,31 @@ class PurchaseDraftTests(TestCase):
 @override_settings(MARKET_ENV='dev')
 class ReceiveAddressTests(TestCase):
     """
-    §8.3 の警告: 受取先が **BE の知らないアドレス**だと、成約後に BE が
-    NFT を再紐付けできず**買い手のウォレットから消える**。だから先に止める。
+    §8.3: 受取先は **BE の NFT 受信アドレス**（`m/3/n`）を使う。
+
+    BE が知らないアドレスへ渡すと、成約後に `check_legacy_nft_addresses()` が
+    再紐付けできず**買い手のウォレットから NFT が消える**。端末が別の経路
+    （お釣りの `m/1/0` など）を送ってきても採らない。
     """
 
-    def _check(self, addresses, receive):
-        client = mock.Mock()
-        client.nft_legacy_addresses.return_value = {'Address': addresses}
-        purchase_service._assert_be_knows_the_receive_address(client, receive)
-
-    def test_a_known_address_passes(self):
+    def test_the_backend_address_wins_over_what_the_device_asked_for(self):
         from bsv.utils import address_to_public_key_hash
-        address = '13wWZDg914diEzP7Ca4YadUKrJBgJH57Vu'
-        self._check([address], p2pkh(address_to_public_key_hash(address)))
 
-    def test_an_unknown_address_is_refused(self):
+        listing = _listing()
+        draft = _draft(listing, receive=p2pkh(bytes([0x44]) * 20).hex())
+        self.assertEqual(draft['template']['outputs'][0]['locking_script'],
+                         p2pkh(address_to_public_key_hash(BUYER_ADDRESS)).hex())
+
+    def test_the_derivation_path_is_handed_to_the_device(self):
+        """端末はこれを自分で導出して「自分のものか」を確かめる（§8.4）。"""
+        draft = _draft(_listing())
+        self.assertEqual(draft['receive']['path'], 'm/3/1')
+        self.assertEqual(draft['receive']['change'], 3)
+        self.assertEqual(draft['receive']['change_index'], 1)
+        self.assertEqual(draft['receive']['address'], BUYER_ADDRESS)
+
+    def test_a_backend_without_paths_is_refused(self):
+        """経路が無いと端末が検算できないので、黙って進めない。"""
         with self.assertRaises(MarketError) as exc:
-            self._check(['13wWZDg914diEzP7Ca4YadUKrJBgJH57Vu'], p2pkh(BUYER_PKH))
-        self.assertIn('would disappear', str(exc.exception))
-
-    def test_a_non_p2pkh_script_is_refused(self):
-        with self.assertRaises(MarketError):
-            self._check(['13wWZDg914diEzP7Ca4YadUKrJBgJH57Vu'], b'\x51')
+            _draft(_listing(), addresses={'Address': BUYER_ADDRESS, 'addresses': []})
+        self.assertIn('derivation path', str(exc.exception))

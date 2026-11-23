@@ -48,11 +48,12 @@
           status("\u5E02\u5834\u306B\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u4F5C\u3089\u305B\u3066\u3044\u307E\u3059\u2026");
           const draft = await window.MarketSign.api("/market/api/v1/purchases/draft", {
             listing_id: id,
+            // 受取先は市場が BE から取る（§8.3）。ここは参考値
             receive_script: keys.payoutScriptHex
           });
           status("\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u7AEF\u672B\u3067\u691C\u8A3C\u3057\u3066\u3044\u307E\u3059\u2026");
           window.NcListing.verifyPurchaseDraft(draft, {
-            receiveScriptHex: keys.payoutScriptHex,
+            mnemonic,
             priceSatoshis: priceSatoshis(),
             feeBps: feeBps(),
             maxMinerFeeSatoshis: MAX_MINER_FEE_SATOSHIS
