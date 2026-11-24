@@ -189,12 +189,16 @@ class ListingSubmitTests(TestCase):
         self.assertEqual(listing.status, ListingStatus.ACTIVE)
         self.assertIsNotNone(listing.activated_at)
 
-    def test_a_chain_lookup_failure_leaves_it_pending(self):
-        """照会が落ちても放送は成功している。失敗にせず cron に任せる。"""
+    def test_a_chain_lookup_failure_still_shows_the_listing(self):
+        """照会が落ちても放送は成功している。放送の受理を証拠に板へ出す。
+
+        WoC の 429 を理由に出品者から自分の出品を隠さない（paymail の送金と
+        同じ理屈）。外れていれば猶予を過ぎた時点で invalid に落ちる。
+        """
         result, _bc = self._submit(_signed_tx_hex(self.script_hex),
                                    chain_error=RuntimeError('woc 429'))
 
-        self.assertEqual(result['status'], ListingStatus.PENDING)
+        self.assertEqual(result['status'], ListingStatus.ACTIVE)
         listing = Listing.objects.get(id=self.draft['listing_id'])
         self.assertEqual(listing.listing_txid, result['txid'])
 
@@ -344,8 +348,12 @@ class BroadcastStatusTests(TestCase):
     BE が返すチェーンの状態を**握り潰さない**（2026-11-23 の事故）。
 
     `DOUBLE_SPEND_ATTEMPTED` や `SEEN_IN_ORPHAN_MEMPOOL` でも tx はネットワークに
-    在るので、失敗にせず pending として記録し、reconcile に確定させる（§11）。
-    握り潰すと、**チェーンに出た tx の txid が記録から消える**。
+    在るので、失敗にせず記録して reconcile に確定させる（§11）。握り潰すと、
+    **チェーンに出た tx の txid が記録から消える**。
+
+    放送のあと reconcile が 1 件分走る（索引が追いつく前は `broadcast_accepted`
+    で active）。ここで見たいのは状態名ではなく、**txid と broadcast_status が
+    残っているか**。チェーン照会は mock で止める（テストから WoC を叩かない）。
     """
 
     def _submit(self, broadcast_status):
@@ -356,15 +364,17 @@ class BroadcastStatusTests(TestCase):
                 price_satoshis=PRICE, payout_script=PAYOUT_SCRIPT,
                 cancel_pubkey=_cancel_pubkey())
         signed = _signed_tx_hex(draft['ordlock_script_hex'])
-        with mock.patch('listing.be_client.BackendClient.broadcast') as bc:
+        with mock.patch('listing.be_client.BackendClient.broadcast') as bc, \
+             mock.patch.object(chain, 'script_unspent', return_value=[]), \
+             mock.patch.object(chain, 'script_history', return_value=[]), \
+             mock.patch.object(chain, 'tx_known', return_value=False):
             bc.return_value = {'txid': 'ab' * 32, 'broadcast_status': broadcast_status}
             return listing_service.submit_listing(
                 principal=PRINCIPAL, token=TOKEN, template_id=draft['template_id'],
                 signed_transaction_hex=signed)
 
-    def test_a_warning_status_is_recorded_as_pending(self):
+    def test_a_warning_status_is_kept_and_the_txid_survives(self):
         result = self._submit('DOUBLE_SPEND_ATTEMPTED')
-        self.assertEqual(result['status'], ListingStatus.PENDING)
         self.assertEqual(result['broadcast_status'], 'DOUBLE_SPEND_ATTEMPTED')
         listing = Listing.objects.get(id=result['listing_id'])
         self.assertEqual(listing.listing_txid, 'ab' * 32, 'txid を落としている')
@@ -375,7 +385,8 @@ class BroadcastStatusTests(TestCase):
                                          kind=EventKind.BROADCAST_OK)
         self.assertEqual(event.detail['broadcast_status'], 'SEEN_IN_ORPHAN_MEMPOOL')
 
-    def test_a_normal_broadcast_still_works(self):
+    def test_a_normal_broadcast_shows_the_listing_at_once(self):
+        """受理されたなら、索引が追いつく前でも板に出す（broadcast_accepted）。"""
         result = self._submit('SEEN_ON_NETWORK')
-        self.assertEqual(result['status'], ListingStatus.PENDING)
+        self.assertEqual(result['status'], ListingStatus.ACTIVE)
         self.assertEqual(result['broadcast_status'], 'SEEN_ON_NETWORK')

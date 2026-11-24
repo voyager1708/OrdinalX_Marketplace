@@ -15,6 +15,15 @@ market DB の `Listing.status` は**チェーンの影**にすぎない。1Sat �
 - 使用済み → 使った tx の解錠スクリプトを見て `cancelled` / `sold` に分ける
 - チェーンに痕跡が無いまま猶予を過ぎた → `invalid`（放送が通らなかった）
 
+**索引が追いつく前は「放送が受理された」ことを証拠に `active` にする**
+（`broadcast_accepted`）。ウォレットの paymail 送金と同じ理屈で、ARC が
+エラーを返していないなら進んだものとして見せる。これをしないと、WoC が
+tx を見つけるまで（あるいは 429 で引けない間）出品者には自分の出品が
+まったく見えない — 2026-11-24 に実際に踏んだ。
+楽観が外れた場合は猶予（既定 30 分）を過ぎた時点で `invalid` に落ちるので、
+嘘が板に残り続けることはない。購入側は元から `pending` も買える扱いで
+（`purchase_service.BUYABLE`）、mempool の出力に連鎖させられる。
+
 **この worker が `Listing` の状態機械の唯一の持ち主**。遷移を増やすときも
 ここに足す（複数の worker が同じ列を書くと、どちらが正かが決められない）。
 """
@@ -175,6 +184,23 @@ def _touch(listing: Listing, reason: str) -> Outcome:
                    after=listing.status, reason=reason)
 
 
+def _optimistic_active(listing: Listing, txid: str, reason: str) -> Optional[Outcome]:
+    """チェーンの証拠が無いときに、放送の受理を証拠として `active` にする。
+
+    条件は 3 つとも必要:
+      - まだ `pending`（`active` を上書きしない）
+      - 放送が受理されている（`listing_txid` は BROADCAST_OK の後にしか入らない）
+      - 猶予の内側（過ぎていたら楽観ではなく `invalid` の出番）
+
+    返り値が None なら、呼んだ側が本来の扱い（エラー / `invalid` / 据え置き）を続ける。
+    """
+    if listing.status != ListingStatus.PENDING or not listing.listing_txid:
+        return None
+    if timezone.now() - listing.created_at > _grace():
+        return None
+    return _apply(listing, ListingStatus.ACTIVE, reason, txid)
+
+
 def reconcile_listing(listing: Listing) -> Outcome:
     """1 件を突き合わせる。例外は投げずに Outcome に包む（worker を止めないため）。"""
     outpoint = _outpoint(listing)
@@ -195,8 +221,11 @@ def reconcile_listing(listing: Listing) -> Outcome:
     except Exception as exc:                   # noqa: BLE001
         logger.warning('listing %s: chain lookup failed (%s)', listing.pk,
                        exc.__class__.__name__)
-        return Outcome(listing_id=listing.pk, before=listing.status,
-                       after=listing.status, error=exc.__class__.__name__)
+        # 引けないのは WoC の側の事情（429 が多い）。放送が受理されている出品を
+        # それで隠し続けない。
+        return (_optimistic_active(listing, txid, 'broadcast_accepted')
+                or Outcome(listing_id=listing.pk, before=listing.status,
+                           after=listing.status, error=exc.__class__.__name__))
 
     alive = _is_unspent(unspent, txid, vout)
     if alive is not None:
@@ -212,16 +241,18 @@ def reconcile_listing(listing: Listing) -> Outcome:
     except Exception as exc:                    # noqa: BLE001
         logger.warning('listing %s: spender lookup failed (%s)', listing.pk,
                        exc.__class__.__name__)
-        return Outcome(listing_id=listing.pk, before=listing.status,
-                       after=listing.status, error=exc.__class__.__name__)
+        return (_optimistic_active(listing, txid, 'broadcast_accepted')
+                or Outcome(listing_id=listing.pk, before=listing.status,
+                           after=listing.status, error=exc.__class__.__name__))
 
     if spender is None:
         # 未使用でもなく、使った tx も見つからない。2 つの場合がある。
         try:
             exists = chain.tx_known(txid)
         except Exception as exc:                # noqa: BLE001
-            return Outcome(listing_id=listing.pk, before=listing.status,
-                           after=listing.status, error=exc.__class__.__name__)
+            return (_optimistic_active(listing, txid, 'broadcast_accepted')
+                    or Outcome(listing_id=listing.pk, before=listing.status,
+                               after=listing.status, error=exc.__class__.__name__))
 
         if exists:
             # 出品 tx は在る。つまり**直前に使われた**（mempool の purchase は
@@ -230,11 +261,15 @@ def reconcile_listing(listing: Listing) -> Outcome:
             # 見つかり、sold / cancelled に落ち着く。
             return _touch(listing, 'spent_by_unknown')
 
-        # 出品 tx 自体をチェーンも mempool も知らない＝放送が通らなかった。
-        # ARC が受理していても採掘されずに落ちることはある（§11）。
+        # 出品 tx 自体をチェーンも mempool も知らない。放送が通らなかったのか、
+        # 索引が追いついていないだけなのかは、ここでは区別できない。
+        # ARC が受理していても採掘されずに落ちることはある（§11）ので、
+        # 猶予を過ぎたら invalid に落とす。
         if timezone.now() - listing.created_at > _grace():
             return _apply(listing, ListingStatus.INVALID, 'listing_tx_not_found')
-        return _touch(listing, 'awaiting_broadcast')
+        # 猶予の内側なら、放送の受理を証拠に板へ出す（上の方針）。
+        return (_optimistic_active(listing, txid, 'broadcast_accepted')
+                or _touch(listing, 'awaiting_broadcast'))
 
     if is_cancel_unlocking_script(spender['unlocking_script']):
         return _apply(listing, ListingStatus.CANCELLED, 'cancelled_on_chain',

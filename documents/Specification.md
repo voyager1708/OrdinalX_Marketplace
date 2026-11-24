@@ -780,8 +780,14 @@ site-packages にあり mount の外にいる。ツリー内に拡張を足し�
 `select_for_update` の二重で塞ぎ、監査証跡は NC と同じ 4 段で残る。
 **submit は「発行した OrdLock へ 1 sat が載っている tx」以外を放送しない**
 （端末が market を信頼しないのと対称に、market も端末を信頼しない）。
-放送できても状態は `pending` までで、`active` にするのは reconcile が UTXO の
-未使用性を確かめてから。**キャンセル**も入れた（`listings/{id}/cancel/draft` → 署名 → `cancel/submit`）。
+放送できても状態は `pending` までで、`active` にするのは reconcile（§11）。
+**2026-11-24 改訂**: 未使用性が確かめられるまで待つと、WoC が tx を見つける前の
+出品者には自分の出品が board に出ない（board は active だけを返す）。そこで
+reconcile は放送の受理（`listing_txid` が入っている＝ BROADCAST_OK）を証拠に
+`active` にする（`broadcast_accepted`。ウォレットの paymail 送金と同じ理屈）。
+楽観が外れた場合は猶予（`RECONCILE_BROADCAST_GRACE_MINUTES`・既定 30 分）を
+過ぎた時点で `invalid` に落ちる。放送の直後に submit が 1 件分の reconcile を
+呼ぶので、ふつうは放送が返った時点で板に出る。**キャンセル**も入れた（`listings/{id}/cancel/draft` → 署名 → `cancel/submit`）。
 キャンセルは **market が自分で組む** — BE は OrdLock の UTXO を知らないので
 （出品時に `external` で記帳を飛ばしている）テンプレートを作れない。解錠は参照実装と
 同じ `<"ol2:cancel"> <sig> <pubkey> OP_1` で、**scriptCode は locking script 全体**

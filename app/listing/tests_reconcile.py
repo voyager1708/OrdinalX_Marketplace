@@ -230,8 +230,25 @@ class ReconcileListingTests(TestCase):
         listing.refresh_from_db()
         self.assertEqual(listing.status, ListingStatus.ACTIVE)
 
-    def test_no_trace_within_grace_keeps_pending(self):
+    def test_no_trace_within_grace_trusts_the_broadcast(self):
+        """索引が追いつく前でも板に出す（paymail の送金と同じ理屈）。
+
+        放送が受理されている（= listing_txid が入っている）なら、WoC が tx を
+        見つけるまで出品者に何も見えないのは不親切なので active にする。
+        外れていれば猶予を過ぎた時点で invalid に落ちる（次のテスト）。
+        """
         listing = _listing()
+        outcome = self._run(listing)
+
+        listing.refresh_from_db()
+        self.assertTrue(outcome.changed)
+        self.assertEqual(listing.status, ListingStatus.ACTIVE)
+        self.assertEqual(outcome.reason, 'broadcast_accepted')
+        self.assertIsNotNone(listing.activated_at)
+
+    def test_a_listing_that_was_never_broadcast_stays_pending(self):
+        """放送していない行（txid が無い）は楽観の対象にしない。"""
+        listing = _listing(listing_txid='')
         outcome = self._run(listing)
 
         listing.refresh_from_db()
@@ -263,6 +280,29 @@ class ReconcileListingTests(TestCase):
         listing.refresh_from_db()
         self.assertEqual(outcome.error, 'RuntimeError')
         self.assertEqual(listing.status, ListingStatus.ACTIVE)
+
+    def test_chain_failure_still_shows_a_broadcast_listing(self):
+        """WoC が 429 で引けないことを理由に、出品を隠し続けない。"""
+        listing = _listing()
+        with mock.patch.object(chain, 'script_unspent',
+                               side_effect=RuntimeError('woc is down')):
+            outcome = reconcile_service.reconcile_listing(listing)
+
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, ListingStatus.ACTIVE)
+        self.assertEqual(outcome.reason, 'broadcast_accepted')
+        self.assertFalse(outcome.error)
+
+    def test_a_pending_listing_past_grace_is_not_rescued_by_the_broadcast(self):
+        """猶予を過ぎたら楽観ではなく invalid の出番。"""
+        listing = _listing()
+        Listing.objects.filter(pk=listing.pk).update(
+            created_at=timezone.now() - timedelta(hours=2))
+        listing.refresh_from_db()
+
+        self._run(listing)
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, ListingStatus.INVALID)
 
     def test_chain_failure_leaves_the_status_alone(self):
         listing = _listing(status=ListingStatus.ACTIVE)
