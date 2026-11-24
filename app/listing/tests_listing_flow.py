@@ -16,7 +16,7 @@ from django.utils import timezone
 from listing.models import EventKind, Listing, ListingEvent, ListingStatus, TxTemplate
 from listing.ordlock import decode as decode_ordlock
 from listing.ordlock import p2pkh
-from listing.services import listing_service
+from listing.services import chain, listing_service
 from yp_marketplace.api.errors import MarketError
 
 PRINCIPAL = 2
@@ -140,9 +140,21 @@ class ListingSubmitTests(TestCase):
                 cancel_pubkey=self.cancel_pubkey)
         self.script_hex = self.draft['ordlock_script_hex']
 
-    def _submit(self, signed_hex, broadcast_result=None, broadcast_error=None):
+    def _submit(self, signed_hex, broadcast_result=None, broadcast_error=None,
+                unspent=None, chain_error=None):
+        """放送して、放送直後の突き合わせまで通す。
+
+        放送のあと **1 件だけ** reconcile を呼ぶ（板は active しか出さないので、
+        これが無いと出品者は次の cron まで自分の出品を見られない）。チェーン
+        照会はここで止める。既定は「まだ見えない」= pending のまま。
+        """
         target = 'listing.be_client.BackendClient.broadcast'
-        with mock.patch(target) as bc:
+        with mock.patch(target) as bc, \
+             mock.patch.object(chain, 'script_unspent',
+                               side_effect=chain_error,
+                               return_value=unspent or []), \
+             mock.patch.object(chain, 'script_history', return_value=[]), \
+             mock.patch.object(chain, 'tx_known', return_value=True):
             if broadcast_error:
                 bc.side_effect = broadcast_error
             else:
@@ -158,6 +170,31 @@ class ListingSubmitTests(TestCase):
         self.assertTrue(result['listed_outpoint'].endswith(':0'))
         self.assertTrue(bc.called)
 
+        listing = Listing.objects.get(id=self.draft['listing_id'])
+        self.assertEqual(listing.listing_txid, result['txid'])
+
+    def test_it_goes_active_at_once_when_the_lock_is_already_visible(self):
+        """出品者を 5 分待たせない（2026-11-24 に「一覧に出ない」と踏んだ件）。
+
+        遷移を書くのは reconcile_service のままで、放送の直後に 1 件分だけ
+        呼ぶ。チェーンに OrdLock の UTXO が見えていれば、その場で active。
+        """
+        txid = 'c3' * 32
+        result, _bc = self._submit(
+            _signed_tx_hex(self.script_hex),
+            unspent=[{'height': 0, 'tx_pos': 0, 'tx_hash': txid, 'value': 1}])
+
+        self.assertEqual(result['status'], ListingStatus.ACTIVE)
+        listing = Listing.objects.get(id=self.draft['listing_id'])
+        self.assertEqual(listing.status, ListingStatus.ACTIVE)
+        self.assertIsNotNone(listing.activated_at)
+
+    def test_a_chain_lookup_failure_leaves_it_pending(self):
+        """照会が落ちても放送は成功している。失敗にせず cron に任せる。"""
+        result, _bc = self._submit(_signed_tx_hex(self.script_hex),
+                                   chain_error=RuntimeError('woc 429'))
+
+        self.assertEqual(result['status'], ListingStatus.PENDING)
         listing = Listing.objects.get(id=self.draft['listing_id'])
         self.assertEqual(listing.listing_txid, result['txid'])
 

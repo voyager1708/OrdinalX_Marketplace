@@ -283,6 +283,25 @@ def submit_listing(*, principal: int, token: str, template_id: str,
 
     audit.info('BROADCAST_OK listing=%s txid=%s status=%s',
                listing.id, txid, broadcast_status)
+
+    # ここで**一度だけ**突き合わせる。板は active しか出さないので、これを
+    # しないと出品者は次の cron（5 分間隔）まで自分の出品が見えない
+    # — 2026-11-24 に「出品したのに一覧に出ない」として実際に踏んだ。
+    #
+    # 遷移を書くのは reconcile_service ひとつという約束は崩さない（§11）。
+    # ここでやるのはその関数を 1 件分呼ぶことだけで、状態の判断は向こうに
+    # ある。照会が失敗しても放送は成功しているので、pending のまま返して
+    # cron に任せる（出品を失敗にはしない）。
+    try:
+        from listing.services.reconcile_service import reconcile_listing
+        outcome = reconcile_listing(listing)
+        if outcome.changed:
+            audit.info('BROADCAST_OK listing=%s reconciled %s → %s (%s)',
+                       listing.id, outcome.before, outcome.after, outcome.reason)
+    except Exception as exc:          # noqa: BLE001 — 突き合わせの失敗で出品を壊さない
+        audit.warning('listing=%s post-broadcast reconcile failed: %s', listing.id, exc)
+
+    listing.refresh_from_db(fields=['status'])
     return {'listing_id': listing.id, 'status': listing.status,
             'broadcast_status': broadcast_status,
             'txid': txid, 'listed_outpoint': listing.listed_outpoint}
