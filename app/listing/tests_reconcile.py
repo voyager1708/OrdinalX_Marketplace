@@ -35,7 +35,7 @@ from listing.ordlock import lock as build_ordlock
 from listing.ordlock import p2pkh
 from listing.ordlock.v2.script import encode_push
 from listing.ordlock.v1.unlock import cancel_unlocking_script
-from listing.services import chain, reconcile_service
+from listing.services import chain, confirm_service, reconcile_service
 
 PRINCIPAL = 7
 LISTED_TXID = 'c3' * 32
@@ -415,3 +415,78 @@ class ExpireTemplatesTests(TestCase):
         self._run()
         listing.refresh_from_db()
         self.assertEqual(listing.status, ListingStatus.DRAFT)
+
+
+@override_settings(MARKET_ENV='dev')
+class ConfirmPurchasesTests(TestCase):
+    """
+    購入の確定追跡（§11 `confirm_broadcasts`）。
+
+    購入は放送の時点で成約として見せるが、そこから `confirmed` に上げる人が
+    居なかった（板を sold にするのは購入処理自身で、reconcile は閉じた出品を
+    見ない）。採掘済みの購入が「確認待ち」のまま残るので、ここで上げる。
+
+    **`Listing.status` は触らない**（遷移の持ち主は reconcile ひとつ）。
+    """
+
+    def _purchase(self, status=PurchaseStatus.BROADCAST, txid=SPEND_TXID, env='dev'):
+        listing = _listing(status=ListingStatus.SOLD)
+        return Purchase.objects.create(
+            listing=listing, buyer_principal=99, paid_satoshis=PRICE,
+            fee_satoshis=0, status=status, txid=txid, market_env=env)
+
+    def test_a_mined_purchase_becomes_confirmed(self):
+        purchase = self._purchase()
+        with mock.patch.object(chain, 'tx_block_height', return_value=976_800):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(summary.confirmed, 1)
+        self.assertEqual(purchase.status, PurchaseStatus.CONFIRMED)
+        self.assertIsNotNone(purchase.confirmed_at)
+
+    def test_a_mempool_purchase_keeps_waiting(self):
+        purchase = self._purchase()
+        with mock.patch.object(chain, 'tx_block_height', return_value=0):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(summary.confirmed, 0)
+        self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)
+
+    def test_an_unknown_tx_keeps_waiting(self):
+        """消えた tx はまだ扱わない（閉じた出品を開き直す話になる。§11 の宿題）。"""
+        purchase = self._purchase()
+        with mock.patch.object(chain, 'tx_block_height', return_value=None):
+            confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)
+
+    def test_a_lookup_failure_is_counted_not_raised(self):
+        purchase = self._purchase()
+        with mock.patch.object(chain, 'tx_block_height',
+                               side_effect=RuntimeError('woc 429')):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(summary.errors, 1)
+        self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)
+
+    def test_it_does_not_touch_the_listing(self):
+        purchase = self._purchase()
+        with mock.patch.object(chain, 'tx_block_height', return_value=976_800):
+            confirm_service.confirm_purchases()
+
+        purchase.listing.refresh_from_db()
+        self.assertEqual(purchase.listing.status, ListingStatus.SOLD)
+
+    def test_other_environments_are_left_alone(self):
+        purchase = self._purchase(env='prod')
+        with mock.patch.object(chain, 'tx_block_height', return_value=976_800) as woc:
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(summary.checked, 0)
+        self.assertFalse(woc.called)
+        self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)

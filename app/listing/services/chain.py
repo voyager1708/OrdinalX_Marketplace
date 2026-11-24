@@ -115,6 +115,25 @@ def tx_known(txid: str) -> bool:
     return True
 
 
+def tx_block_height(txid: str) -> Optional[int]:
+    """採掘されたブロック高。mempool なら 0、チェーンが知らなければ None。
+
+    `tx_known` と同じ 1 本の照会で済むが、戻すものが違う（在る / 無い ではなく
+    「採掘されたか」）。購入の確定追跡がこれを使う。
+    """
+    response = _woc(f'/tx/hash/{txid}')
+    if response.status_code == 404:
+        return None
+    if response.status_code >= 400:
+        raise UpstreamError(f'could not look up tx {txid[:12]}… '
+                            f'(HTTP {response.status_code})')
+    try:
+        payload = response.json() or {}
+    except ValueError:
+        raise UpstreamError(f'malformed tx payload for {txid[:12]}…')
+    return int(payload.get('blockheight') or 0)
+
+
 def pick_fee_utxo(address: str, needed_satoshis: int) -> Dict[str, Any]:
     """手数料を賄える UTXO を 1 本選ぶ。足りなければ **503 で止める**（§10）。"""
     rows = fee_utxos(address)

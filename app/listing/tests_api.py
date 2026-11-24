@@ -279,6 +279,44 @@ class SalesHistoryAPITests(TestCase):
         self._listing_and_purchase()
         self.assertEqual(self._get(999).json()['data']['sales'], [])
 
+    def test_an_abandoned_reservation_is_not_a_trade(self):
+        """draft を出しただけ（放送していない）行は履歴に出さない。
+
+        「放送でエラーが返っていなければ進んだものとして見せる」の裏側で、
+        **放送していないものは見せない**。3 分の予約が放置された行が
+        「予約中」として履歴に残ると、買っていないものを買ったように見える。
+        """
+        from listing.models import Listing, ListingStatus, Purchase, PurchaseStatus
+
+        listing = Listing.objects.create(
+            nft_origin='dd' * 32 + '_0', seller_principal=self.SELLER,
+            payout_script='76a914' + '11' * 20 + '88ac', price_satoshis=500,
+            ordlock_script_hex='00', listed_outpoint='ee' * 32 + ':0',
+            status=ListingStatus.ACTIVE, market_env='dev')
+        Purchase.objects.create(
+            listing=listing, buyer_principal=self.BUYER, paid_satoshis=500,
+            fee_satoshis=0, status=PurchaseStatus.PENDING, txid='',
+            market_env='dev')
+
+        self.assertEqual(self._get(self.SELLER).json()['data']['sales'], [])
+
+    def test_a_failed_broadcast_stays_in_the_history(self):
+        """放送して落ちたものは残す（本人が理由を追えるように）。"""
+        from listing.models import Listing, ListingStatus, Purchase, PurchaseStatus
+
+        listing = Listing.objects.create(
+            nft_origin='ff' * 32 + '_0', seller_principal=self.SELLER,
+            payout_script='76a914' + '11' * 20 + '88ac', price_satoshis=500,
+            ordlock_script_hex='00', listed_outpoint='ab' * 32 + ':0',
+            status=ListingStatus.ACTIVE, market_env='dev')
+        Purchase.objects.create(
+            listing=listing, buyer_principal=self.BUYER, paid_satoshis=500,
+            fee_satoshis=0, status=PurchaseStatus.FAILED, txid='',
+            market_env='dev')
+
+        rows = self._get(self.SELLER).json()['data']['sales']
+        self.assertEqual([r['status'] for r in rows], ['failed'])
+
     def test_the_buyer_sees_it_as_a_purchase_not_a_sale(self):
         self._listing_and_purchase()
         self.assertEqual(self._get(self.BUYER).json()['data']['sales'], [])

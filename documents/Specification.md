@@ -534,7 +534,7 @@ vault の監査ログに残す**。
 | 名前 | 間隔 | 役割 |
 |---|---|---|
 | `reconcile_listings` | 5 分 | `active` な listing の OrdLock UTXO の未使用性を確認。**外部マーケットでの成約・直接 spend・バーン**を拾って上書き（1Sat 互換にする以上必須） |
-| `confirm_broadcasts` | 1 分 | `pending` の tx を ARC/WoC で追跡 |
+| `confirm_broadcasts` | 1 分 | **購入**の `broadcast` → `confirmed`（採掘されたら）。`Listing.status` は触らない — 板の遷移の持ち主は `reconcile_listings` ひとつ |
 | `expire_templates` | 1 分 | TTL 切れテンプレートの破棄（300 秒・BE と揃える） |
 | `advance_settlements` | 1 分 | `SettlementJob` の遷移。冪等・`txid` 一意 |
 | `verify_reservations` | 10 分 | プラットフォーム板の予約が**まだ売り手の所有下にあるか**を確認し、失効させる |

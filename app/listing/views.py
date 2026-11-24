@@ -15,7 +15,7 @@ import logging
 import base64
 from datetime import datetime, timezone
 
-from django.db.models import Min, Sum
+from django.db.models import Min, Q, Sum
 from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.permissions import AllowAny
@@ -320,11 +320,19 @@ class PurchaseSubmitAPIView(AuthenticatedAPIView):
         return success(data)
 
 
+# 履歴に出すのは「ネットワークに出たもの」だけ。`pending` で txid も無い行は
+# draft を発行しただけの**予約**（TTL 3 分）で、署名されずに放置されたもの。
+# 放送していないのだから取引ではなく、「予約中」として履歴に残り続けると
+# 買っていないものを買ったように見える。放送の失敗（`failed`）は残す。
+TRADED = ~Q(status=PurchaseStatus.PENDING, txid='')
+
+
 class MyPurchasesAPIView(AuthenticatedAPIView):
     @extend_schema(summary='自分の購入', tags=['market'])
     def get(self, request):
         rows = (Purchase.objects
-                .filter(buyer_principal=self.principal_id(request),
+                .filter(TRADED,
+                        buyer_principal=self.principal_id(request),
                         market_env=_market_env())
                 .select_related('listing', 'listing__work')
                 .order_by('-created_at')[:DEFAULT_PAGE_SIZE])
@@ -354,7 +362,8 @@ class MySalesAPIView(AuthenticatedAPIView):
     @extend_schema(summary='自分の売上', tags=['market'])
     def get(self, request):
         rows = (Purchase.objects
-                .filter(listing__seller_principal=self.principal_id(request),
+                .filter(TRADED,
+                        listing__seller_principal=self.principal_id(request),
                         market_env=_market_env())
                 .select_related('listing', 'listing__work')
                 .order_by('-created_at')[:DEFAULT_PAGE_SIZE])
