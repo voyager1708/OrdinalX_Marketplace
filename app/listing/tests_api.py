@@ -293,11 +293,19 @@ class SalesHistoryAPITests(TestCase):
             payout_script='76a914' + '11' * 20 + '88ac', price_satoshis=500,
             ordlock_script_hex='00', listed_outpoint='ee' * 32 + ':0',
             status=ListingStatus.ACTIVE, market_env='dev')
+        # txid は null=True。実データは NULL で入るので**両方**を試す
+        # （空文字だけ見るフィルタだと、予約の行が履歴に出たままになる）。
+        Purchase.objects.create(
+            listing=listing, buyer_principal=self.BUYER, paid_satoshis=500,
+            fee_satoshis=0, status=PurchaseStatus.PENDING, txid=None,
+            market_env='dev')
+        self.assertEqual(self._get(self.SELLER).json()['data']['sales'], [],
+                         'txid が NULL の予約が履歴に出ている')
+
         Purchase.objects.create(
             listing=listing, buyer_principal=self.BUYER, paid_satoshis=500,
             fee_satoshis=0, status=PurchaseStatus.PENDING, txid='',
             market_env='dev')
-
         self.assertEqual(self._get(self.SELLER).json()['data']['sales'], [])
 
     def test_a_failed_broadcast_stays_in_the_history(self):

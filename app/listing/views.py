@@ -324,7 +324,10 @@ class PurchaseSubmitAPIView(AuthenticatedAPIView):
 # draft を発行しただけの**予約**（TTL 3 分）で、署名されずに放置されたもの。
 # 放送していないのだから取引ではなく、「予約中」として履歴に残り続けると
 # 買っていないものを買ったように見える。放送の失敗（`failed`）は残す。
-TRADED = ~Q(status=PurchaseStatus.PENDING, txid='')
+# `txid` は null=True なので、空文字と NULL の**両方**を見る（片方だけだと
+# 予約の行がそのまま履歴に出る）。
+TRADED = ~(Q(status=PurchaseStatus.PENDING)
+           & (Q(txid='') | Q(txid__isnull=True)))
 
 
 class MyPurchasesAPIView(AuthenticatedAPIView):
