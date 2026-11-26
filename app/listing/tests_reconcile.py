@@ -331,10 +331,12 @@ class ReconcileListingTests(TestCase):
 
 @override_settings(MARKET_ENV='dev')
 class ReconcileBatchTests(TestCase):
-    def test_batch_skips_other_environments_and_closed_listings(self):
+    def test_batch_skips_other_environments_and_settled_listings(self):
+        """他 env と、**一度見た**終端の行は触らない。"""
         mine = _listing()
         _listing(env='prod', nft_origin='b2' * 32 + '_0')
-        _listing(status=ListingStatus.SOLD, nft_origin='c3' * 32 + '_0')
+        _listing(status=ListingStatus.SOLD, nft_origin='c3' * 32 + '_0',
+                 reconciled_at=timezone.now())
 
         with mock.patch.object(chain, 'script_unspent',
                                return_value=[_unspent_row()]) as unspent:
@@ -344,6 +346,32 @@ class ReconcileBatchTests(TestCase):
         self.assertEqual(unspent.call_count, 1)
         mine.refresh_from_db()
         self.assertEqual(mine.status, ListingStatus.ACTIVE)
+
+    def test_a_closed_listing_nobody_ever_checked_gets_one_look(self):
+        """終端に落ちているが `reconciled_at` が無い＝誰もチェーンと照らしていない。
+
+        購入処理は自分で sold を書く（reconcile を通らない）。その行を一度も
+        見ないと、**実際には別の誰かが買っていた**ことに気づけない
+        （2026-11-26 の listing 7）。一度見れば `reconciled_at` が入り、
+        以後は触らない。
+        """
+        sold = _listing(status=ListingStatus.SOLD, reconciled_at=None)
+
+        unlocking = encode_push(b'x' * 1000)      # cancel ではない解錠
+        with mock.patch.object(chain, 'script_unspent', return_value=[]), \
+             mock.patch.object(chain, 'script_history',
+                               return_value=[{'tx_hash': OTHER_TXID, 'height': 976_927}]), \
+             mock.patch.object(chain, 'raw_tx',
+                               return_value=_raw_spend(LISTED_TXID, 0, unlocking)):
+            summary = reconcile_service.reconcile_listings()
+
+        self.assertEqual(summary.checked, 1)
+        sold.refresh_from_db()
+        self.assertEqual(sold.status, ListingStatus.SOLD)
+        self.assertIsNotNone(sold.reconciled_at)
+        event = ListingEvent.objects.filter(listing=sold,
+                                            kind=EventKind.RECONCILED).latest('id')
+        self.assertEqual(event.txid, OTHER_TXID)
 
     def test_listing_ids_override_the_filters(self):
         other = _listing(env='prod')
@@ -357,7 +385,11 @@ class ReconcileBatchTests(TestCase):
         fresh = _listing(status=ListingStatus.ACTIVE, reconciled_at=timezone.now())
         stale = _listing(status=ListingStatus.ACTIVE, nft_origin='d4' * 32 + '_0')
 
-        with mock.patch.object(chain, 'script_unspent', return_value=[]),              mock.patch.object(chain, 'script_history', return_value=[]):
+        # tx_known まで止める。止め忘れると**本物の WoC を叩く**ので、
+        # 429 の再試行（5 回 × 6 秒）でテストが 30 秒単位で伸びる。
+        with mock.patch.object(chain, 'script_unspent', return_value=[]), \
+             mock.patch.object(chain, 'script_history', return_value=[]), \
+             mock.patch.object(chain, 'tx_known', return_value=True):
             summary = reconcile_service.reconcile_listings(limit=1)
 
         self.assertEqual([o.listing_id for o in summary.outcomes], [stale.pk])
@@ -497,6 +529,38 @@ class ConfirmPurchasesTests(TestCase):
                  .latest('id'))
         self.assertEqual(event.txid, OTHER_TXID, '記録が負けた tx のままになっている')
         self.assertTrue(event.detail.get('external'))
+
+    @override_settings(CONFIRM_LOST_AFTER_MINUTES=60)
+    def test_a_failed_re_check_is_flagged_for_the_batch(self):
+        """見直しが 429 で流れても、記録が負けた tx のまま残らないようにする。
+
+        `reconciled_at` を消すのが「まだ見ていない」印で、閉じた出品でも
+        reconcile の batch が拾い直す。
+        """
+        purchase = self._purchase()
+        Purchase.objects.filter(pk=purchase.pk).update(
+            created_at=timezone.now() - timedelta(hours=2))
+        purchase.refresh_from_db()
+
+        with mock.patch.object(chain, 'tx_block_height', return_value=None), \
+             mock.patch.object(chain, 'script_unspent',
+                               side_effect=RuntimeError('woc 429')):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        purchase.listing.refresh_from_db()
+        self.assertEqual(summary.lost, 1)
+        self.assertEqual(purchase.status, PurchaseStatus.FAILED)
+        self.assertIsNone(purchase.listing.reconciled_at, '見直しの印が付いていない')
+
+        # 次の周（WoC が答える）で記録が直る
+        with mock.patch.object(chain, 'script_unspent',
+                               return_value=[_unspent_row(height=976_900)]):
+            batch = reconcile_service.reconcile_listings()
+
+        purchase.listing.refresh_from_db()
+        self.assertEqual(batch.checked, 1, '閉じた出品を拾い直していない')
+        self.assertEqual(purchase.listing.status, ListingStatus.ACTIVE)
 
     @override_settings(CONFIRM_LOST_AFTER_MINUTES=60)
     def test_a_dead_purchase_puts_an_unsold_listing_back_on_the_board(self):

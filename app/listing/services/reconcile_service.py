@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from listing.models import (
@@ -55,8 +56,11 @@ from listing.services import chain
 
 logger = logging.getLogger('market.reconcile')
 
-# 突き合わせる状態（終端に落ちたものは二度と見ない）
+# 突き合わせる状態（終端に落ちたものは、印が付いていない限り二度と見ない）
 OPEN_STATUSES = (ListingStatus.PENDING, ListingStatus.ACTIVE)
+# 終端。`draft` は**含めない**（放送前なので突き合わせる相手が無い。
+# 期限切れは expire_templates の持ち場）。
+CLOSED_STATUSES = (ListingStatus.SOLD, ListingStatus.CANCELLED, ListingStatus.INVALID)
 
 
 @dataclass
@@ -298,8 +302,15 @@ def reconcile_listings(limit: Optional[int] = None,
     env で絞る（`visible_listings` と同じ理由。dev の検証で作った出品を
     本番の worker が触らない）。
     """
-    queryset = Listing.objects.filter(market_env=settings.MARKET_ENV,
-                                      status__in=OPEN_STATUSES)
+    # 候補は 2 種類。
+    #   ① 開いている板（ふつうの突き合わせ）
+    #   ② 閉じているが `reconciled_at` が消されているもの＝「見直してほしい」印。
+    #      自前の購入 tx が落ちたとき confirm_broadcasts が付ける（その場での
+    #      見直しが WoC の 429 で流れても、ここで拾い直せるように）。
+    queryset = Listing.objects.filter(
+        Q(status__in=OPEN_STATUSES)
+        | Q(status__in=CLOSED_STATUSES, reconciled_at__isnull=True),
+        market_env=settings.MARKET_ENV)
     if listing_ids:
         queryset = Listing.objects.filter(pk__in=listing_ids)
     # 久しく見ていないものから（reconciled_at が null＝一度も見ていない）

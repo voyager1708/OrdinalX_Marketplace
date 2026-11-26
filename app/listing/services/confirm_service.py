@@ -36,7 +36,7 @@ from typing import Dict, List, Optional
 from django.conf import settings
 from django.utils import timezone
 
-from listing.models import Purchase, PurchaseStatus
+from listing.models import Listing, Purchase, PurchaseStatus
 from listing.services import chain
 
 logger = logging.getLogger('market.confirm')
@@ -95,12 +95,28 @@ def _give_up(purchase: Purchase) -> Result:
                    purchase.pk, (purchase.txid or '')[:16])
 
     outcome = ''
+    failed_to_check = True
     try:
         result = reconcile_listing(purchase.listing)
-        outcome = result.after if result.changed else result.reason
+        if result.error:
+            logger.warning('purchase %s: listing re-check failed (%s)',
+                           purchase.pk, result.error)
+            outcome = f'recheck-{result.error}'
+        else:
+            failed_to_check = False
+            outcome = result.after if result.changed else result.reason
     except Exception as exc:                    # noqa: BLE001 — 見直しの失敗で止めない
-        logger.warning('purchase %s: listing re-check failed (%s)',
+        logger.warning('purchase %s: listing re-check raised (%s)',
                        purchase.pk, exc.__class__.__name__)
+        outcome = f'recheck-{exc.__class__.__name__}'
+
+    if failed_to_check:
+        # WoC が 429 を返しただけ、ということが実際に起きる（2026-11-26）。
+        # ここで諦めると**記録が負けた tx のまま残る**。`reconciled_at` を
+        # 消して「まだ見ていない」印にすると、閉じた出品でも reconcile の
+        # batch が拾い直す（reconcile_listings の候補条件）。
+        Listing.objects.filter(pk=purchase.listing_id).update(reconciled_at=None)
+
     return Result(purchase_id=purchase.pk, txid=purchase.txid or '',
                   changed=True, lost=True, listing_outcome=outcome)
 
