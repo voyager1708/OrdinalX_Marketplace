@@ -19,7 +19,8 @@ from listing.services.confirm_service import confirm_purchases
 
 
 class Command(BaseCommand):
-    help = 'Mark broadcast purchases as confirmed once the chain has them in a block.'
+    help = ('Confirm broadcast purchases once they are in a block, and give up on '
+            'the ones the chain never took (letting reconcile re-check the listing).')
 
     def add_arguments(self, parser) -> None:
         parser.add_argument('--limit', type=int, default=None,
@@ -36,10 +37,14 @@ class Command(BaseCommand):
             return
 
         self.stdout.write(f'checked={summary.checked} confirmed={summary.confirmed} '
-                          f'errors={summary.errors} {summary.counts()}')
+                          f'lost={summary.lost} errors={summary.errors} {summary.counts()}')
         for result in summary.results:
             if result.error:
                 self.stderr.write(f'  purchase {result.purchase_id}: {result.error}')
+            elif result.lost:
+                self.stderr.write(f'  purchase {result.purchase_id}: lost '
+                                  f'{result.txid[:16]}… → listing '
+                                  f'{result.listing_outcome or "unchanged"}')
             elif result.changed:
                 self.stdout.write(f'  purchase {result.purchase_id}: '
                                   f'confirmed at height {result.height} '

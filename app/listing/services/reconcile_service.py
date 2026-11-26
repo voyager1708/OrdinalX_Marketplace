@@ -12,6 +12,9 @@ market DB の `Listing.status` は**チェーンの影**にすぎない。1Sat �
 
 - 未使用で、まだ `pending`      → `active`（板に出す）
 - 未使用で、すでに `active`     → そのまま（`reconciled_at` だけ進める）
+- 未使用で、閉じている          → `active` に**戻す**（自前の購入 tx が落ちた場合。
+  閉じた出品は batch では見ないので、`confirm_broadcasts` が 1 件を指して
+  呼んだときだけ通る道）
 - 使用済み → 使った tx の解錠スクリプトを見て `cancelled` / `sold` に分ける
 - チェーンに痕跡が無いまま猶予を過ぎた → `invalid`（放送が通らなかった）
 
@@ -230,8 +233,15 @@ def reconcile_listing(listing: Listing) -> Outcome:
     alive = _is_unspent(unspent, txid, vout)
     if alive is not None:
         height = int(alive.get('height') or 0)
-        if listing.status == ListingStatus.PENDING:
-            return _apply(listing, ListingStatus.ACTIVE, 'utxo_unspent', txid,
+        if listing.status != ListingStatus.ACTIVE:
+            # pending からの昇格はもちろん、**閉じた出品の開き直し**もここ。
+            # 自前の購入 tx がネットワークから消えた（他の誰かに先を越された
+            # のではなく、単に落ちた）場合、ロックはまだ生きているので板に
+            # 戻すのが正しい。閉じた出品は batch の対象外なので、この道を
+            # 通るのは confirm_broadcasts が 1 件を指して呼んだときだけ。
+            reason = ('utxo_unspent' if listing.status == ListingStatus.PENDING
+                      else 'reopened_utxo_unspent')
+            return _apply(listing, ListingStatus.ACTIVE, reason, txid,
                           {'height': height, 'satoshis': alive.get('value')})
         return _touch(listing, 'utxo_unspent')
 

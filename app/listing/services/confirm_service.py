@@ -13,14 +13,24 @@ ARC がエラーを返していないなら進んだものとして扱う。
 ここが上げる。見るのは **Purchase だけ**で、`Listing.status` は触らない
 （遷移の持ち主は `reconcile_listings` ひとつ。§11）。
 
-negative 側（放送したのに消えた tx）はまだ扱わない。閉じた出品を開き直す話に
-なり、その遷移の持ち主を決める必要がある（§11 の宿題として残す）。
+**消えた tx も扱う**（2026-11-26 に実例を踏んだ）。購入 tx は他の誰かが同じ
+OrdLock 出力を先に使うと落ちる — 1Sat 互換なので**外部マーケットからも
+署名なしで買える**（v1 の購入分岐は売り手の署名を要さない）。実際に listing 7
+の購入 `eb23b183…` は、外部の買い手の `425304c3…`（height 976927）に負けて
+ネットワークから消え、WoC が永久に 404 を返すため履歴が「確認待ち」のまま
+残り続けた。
+
+猶予（`CONFIRM_LOST_AFTER_MINUTES`・既定 60 分）を過ぎてもチェーンが知らない
+購入は `failed` にし、**その出品を reconcile に 1 件だけ見直させる**。
+板の遷移を書くのはあくまで `reconcile_service`（誰が本当に買ったのか・
+まだ売れていないのかを決めるのはチェーンの側）。
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 from django.conf import settings
@@ -39,12 +49,15 @@ class Result:
     height: int = 0
     changed: bool = False
     error: str = ''
+    lost: bool = False
+    listing_outcome: str = ''      # 見直しの結果（'sold' / 'active' など）
 
 
 @dataclass
 class Summary:
     checked: int = 0
     confirmed: int = 0
+    lost: int = 0
     errors: int = 0
     results: List[Result] = field(default_factory=list)
 
@@ -52,13 +65,44 @@ class Summary:
         self.checked += 1
         if result.error:
             self.errors += 1
+        elif result.lost:
+            self.lost += 1
         elif result.changed:
             self.confirmed += 1
         self.results.append(result)
 
     def counts(self) -> Dict[str, int]:
-        return {'confirmed': self.confirmed, 'waiting':
-                self.checked - self.confirmed - self.errors, 'error': self.errors}
+        waiting = self.checked - self.confirmed - self.lost - self.errors
+        return {'confirmed': self.confirmed, 'lost': self.lost,
+                'waiting': waiting, 'error': self.errors}
+
+
+def _lost_after() -> timedelta:
+    return timedelta(minutes=getattr(settings, 'CONFIRM_LOST_AFTER_MINUTES', 60))
+
+
+def _give_up(purchase: Purchase) -> Result:
+    """チェーンが知らない購入を `failed` にし、出品を見直させる。
+
+    見直しを自分でやらないのが要点。「結局誰が買ったのか／まだ売れていないのか」
+    を決めるのはチェーンで、それを読むのは `reconcile_service` ひとつ。
+    """
+    from listing.services.reconcile_service import reconcile_listing
+
+    purchase.status = PurchaseStatus.FAILED
+    purchase.save(update_fields=['status'])
+    logger.warning('purchase %s: broadcast → failed (tx %s… is not on chain)',
+                   purchase.pk, (purchase.txid or '')[:16])
+
+    outcome = ''
+    try:
+        result = reconcile_listing(purchase.listing)
+        outcome = result.after if result.changed else result.reason
+    except Exception as exc:                    # noqa: BLE001 — 見直しの失敗で止めない
+        logger.warning('purchase %s: listing re-check failed (%s)',
+                       purchase.pk, exc.__class__.__name__)
+    return Result(purchase_id=purchase.pk, txid=purchase.txid or '',
+                  changed=True, lost=True, listing_outcome=outcome)
 
 
 def confirm_purchase(purchase: Purchase) -> Result:
@@ -74,8 +118,13 @@ def confirm_purchase(purchase: Purchase) -> Result:
         return Result(purchase_id=purchase.pk, txid=purchase.txid,
                       error=exc.__class__.__name__)
 
+    if height is None and timezone.now() - purchase.created_at > _lost_after():
+        # チェーンも mempool も知らないまま猶予を過ぎた。他の誰かが同じ
+        # OrdLock 出力を先に使ったのが典型（外部マーケットからの購入）。
+        return _give_up(purchase)
+
     if not height:
-        # None（まだ見つからない）も 0（mempool）も、ここでは「待ち」。
+        # None（索引がまだ追いついていない）も 0（mempool）も、ここでは「待ち」。
         # 放送は受理されているので表示はすでに成約側で出ている。
         return Result(purchase_id=purchase.pk, txid=purchase.txid)
 

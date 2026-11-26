@@ -40,6 +40,8 @@ from listing.services import chain, confirm_service, reconcile_service
 PRINCIPAL = 7
 LISTED_TXID = 'c3' * 32
 SPEND_TXID = 'd4' * 32
+# 外部の買い手が使った tx（自前の購入 tx とは別物であることを見るため）
+OTHER_TXID = 'e5' * 32
 PRICE = 50_000
 
 
@@ -454,14 +456,70 @@ class ConfirmPurchasesTests(TestCase):
         self.assertEqual(summary.confirmed, 0)
         self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)
 
-    def test_an_unknown_tx_keeps_waiting(self):
-        """消えた tx はまだ扱わない（閉じた出品を開き直す話になる。§11 の宿題）。"""
+    def test_an_unknown_tx_keeps_waiting_inside_the_grace(self):
+        """索引の遅れと「落ちた」は区別できないので、しばらくは待つ。"""
         purchase = self._purchase()
         with mock.patch.object(chain, 'tx_block_height', return_value=None):
             confirm_service.confirm_purchases()
 
         purchase.refresh_from_db()
         self.assertEqual(purchase.status, PurchaseStatus.BROADCAST)
+
+    @override_settings(CONFIRM_LOST_AFTER_MINUTES=60)
+    def test_a_tx_the_chain_never_took_is_given_up_and_the_listing_re_checked(self):
+        """2026-11-26 の実例。購入 tx が外部の買い手に負けて消えていた。
+
+        猶予を過ぎてもチェーンが知らないなら failed にし、出品は reconcile に
+        見直させる（本当に誰が買ったのかを決めるのはチェーン）。ここでは
+        **他人が買っていた**ので sold のまま、記録の txid が正しいものに直る。
+        """
+        purchase = self._purchase()
+        Purchase.objects.filter(pk=purchase.pk).update(
+            created_at=timezone.now() - timedelta(hours=2))
+        purchase.refresh_from_db()
+
+        unlocking = encode_push(b'x' * 1000)      # cancel ではない解錠
+        with mock.patch.object(chain, 'tx_block_height', return_value=None), \
+             mock.patch.object(chain, 'script_unspent', return_value=[]), \
+             mock.patch.object(chain, 'script_history',
+                               return_value=[{'tx_hash': OTHER_TXID, 'height': 976_927}]), \
+             mock.patch.object(chain, 'raw_tx',
+                               return_value=_raw_spend(LISTED_TXID, 0, unlocking)):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        self.assertEqual(summary.lost, 1)
+        self.assertEqual(purchase.status, PurchaseStatus.FAILED)
+        purchase.listing.refresh_from_db()
+        self.assertEqual(purchase.listing.status, ListingStatus.SOLD)
+        event = (ListingEvent.objects
+                 .filter(listing=purchase.listing, kind=EventKind.RECONCILED)
+                 .latest('id'))
+        self.assertEqual(event.txid, OTHER_TXID, '記録が負けた tx のままになっている')
+        self.assertTrue(event.detail.get('external'))
+
+    @override_settings(CONFIRM_LOST_AFTER_MINUTES=60)
+    def test_a_dead_purchase_puts_an_unsold_listing_back_on_the_board(self):
+        """誰も買っていなければ、ロックは生きているので板に戻す。"""
+        purchase = self._purchase()
+        Purchase.objects.filter(pk=purchase.pk).update(
+            created_at=timezone.now() - timedelta(hours=2))
+        purchase.refresh_from_db()
+
+        with mock.patch.object(chain, 'tx_block_height', return_value=None), \
+             mock.patch.object(chain, 'script_unspent',
+                               return_value=[_unspent_row(height=976_900)]):
+            summary = confirm_service.confirm_purchases()
+
+        purchase.refresh_from_db()
+        purchase.listing.refresh_from_db()
+        self.assertEqual(summary.lost, 1)
+        self.assertEqual(purchase.status, PurchaseStatus.FAILED)
+        self.assertEqual(purchase.listing.status, ListingStatus.ACTIVE)
+        event = (ListingEvent.objects
+                 .filter(listing=purchase.listing, kind=EventKind.RECONCILED)
+                 .latest('id'))
+        self.assertEqual(event.detail['reason'], 'reopened_utxo_unspent')
 
     def test_a_lookup_failure_is_counted_not_raised(self):
         purchase = self._purchase()
