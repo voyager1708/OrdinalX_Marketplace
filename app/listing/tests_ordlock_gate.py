@@ -295,3 +295,141 @@ class GateModeTests(TestCase):
         with self.assertRaises(MarketError) as exc:
             self._draft(price_satoshis=1)
         self.assertIn('at least 1000', str(exc.exception))
+
+
+GATE_WIF = PrivateKey().wif()
+
+
+@override_settings(MARKET_ENV='dev', MARKET_FEE_BPS=250,
+                   MARKET_FEE_WALLET_ADDRESS='13wWZDg914diEzP7Ca4YadUKrJBgJH57Vu',
+                   MARKET_GATE_WIF=GATE_WIF)
+class GatedPurchaseTests(TestCase):
+    """市場限定モードの出品を、**サービス経路そのまま**で買えるか。
+
+    スクリプト単体はローカルでも mainnet でも通っている（S021 §9）。ここで見る
+    のは「`purchase_service` が実際に組む tx が、その通る形になっているか」。
+    組み上がった tx の入力 0 をインタプリタに通して確かめる。
+    """
+
+    PRICE = 50_000
+    SELLER = 2
+    BUYER = 9
+    LISTED_TXID = 'c3' * 32
+    FUND_TXID = 'd4' * 32
+
+    def setUp(self):
+        from listing.models import GateMode, Listing
+
+        self.seller = PrivateKey()
+        self.buyer = PrivateKey()
+        self.seller_pkh = hash160(self.seller.public_key().serialize())
+        self.buyer_pkh = hash160(self.buyer.public_key().serialize())
+        self.payout = p2pkh(self.seller_pkh)
+        self.gate_key = PrivateKey(GATE_WIF)
+        self.lock = gated_lock(self.seller_pkh, self.payout, self.PRICE,
+                               self.gate_key.public_key().serialize())
+        self.listing = Listing.objects.create(
+            nft_origin='a1' * 32 + '_0', seller_principal=self.SELLER,
+            payout_script=self.payout.hex(),
+            cancel_pubkey=self.seller.public_key().serialize().hex(),
+            price_satoshis=self.PRICE, ordlock_script_hex=self.lock.hex(),
+            listing_txid=self.LISTED_TXID, listed_outpoint=f'{self.LISTED_TXID}:0',
+            status='active', market_env='dev',
+            gate_mode=GateMode.MARKET_ONLY,
+            gate_pubkey=self.gate_key.public_key().serialize().hex())
+
+    def _draft(self):
+        from unittest import mock
+
+        from listing.services import purchase_service
+
+        utxos = {'utxos': [{
+            'txid': self.FUND_TXID, 'output_index': 0, 'satoshis': 200_000,
+            'address': '1Buyer', 'locking_script': p2pkh(self.buyer_pkh).hex(),
+            'derivation_path': {'path': 'm/1/0', 'change': 1, 'change_index': 0},
+        }]}
+        addresses = {'addresses': [{'address': '1GpryYtQeUB69gcDj61BzPzNQ3jpBtq8mw',
+                                    'change': 3, 'change_index': 1, 'path': 'm/3/1'}]}
+        with mock.patch('listing.be_client.BackendClient.list_utxos', return_value=utxos), \
+             mock.patch('listing.be_client.BackendClient.nft_legacy_addresses',
+                        return_value=addresses):
+            return purchase_service.create_purchase_draft(
+                principal=self.BUYER, token='t', listing_id=self.listing.id,
+                receive_script=p2pkh(self.buyer_pkh).hex())
+
+    def _buyer_signed_hex(self, draft):
+        """買い手の端末がやること（自分の input だけ署名）。"""
+        from bsv import Transaction, TransactionInput, TransactionOutput
+        from bsv.script import P2PKH
+
+        template = draft['template']
+        tx = Transaction()
+        for n, item in enumerate(template['inputs']):
+            row = TransactionInput(source_txid=item['txid'],
+                                   source_output_index=int(item['output_index']))
+            row.satoshis = int(item['satoshis'])
+            row.locking_script = Script(item['locking_script'])
+            if n in template['client_signs_input_indices']:
+                row.unlocking_script_template = P2PKH().unlock(self.buyer)
+            else:
+                row.unlocking_script = Script('')
+            tx.add_input(row)
+        for item in template['outputs']:
+            tx.add_output(TransactionOutput(
+                locking_script=Script(item['locking_script']),
+                satoshis=int(item['satoshis'])))
+        tx.sign()
+        return tx.hex()
+
+    def test_the_market_signs_the_purchase_and_the_script_passes(self):
+        from bsv import Transaction
+
+        from listing.services.purchase_service import _complete_purchase_tx
+        from listing.models import TxTemplate
+
+        draft = self._draft()
+        row = TxTemplate.objects.get(template_id=draft['template_id'])
+        raw = _complete_purchase_tx(row, self._buyer_signed_hex(draft))
+
+        tx = Transaction.from_hex(raw)
+        tx.inputs[0].satoshis = 1
+        tx.inputs[0].locking_script = Script(self.lock.hex())
+        self.assertTrue(_validate(tx, 0, self.lock),
+                        '市場限定モードの購入がスクリプトを通らない')
+
+    def test_without_the_gate_key_the_purchase_is_refused(self):
+        """鍵が無いまま成約させない（買えない tx を放送しない）。"""
+        from listing.models import TxTemplate
+        from listing.services.purchase_service import _complete_purchase_tx
+        from yp_marketplace.api.errors import MarketError
+
+        draft = self._draft()
+        row = TxTemplate.objects.get(template_id=draft['template_id'])
+        signed = self._buyer_signed_hex(draft)
+        with override_settings(MARKET_GATE_WIF=''):
+            with self.assertRaises(MarketError):
+                _complete_purchase_tx(row, signed)
+
+    def test_a_listing_gated_with_another_key_is_refused(self):
+        """鍵を替えた後に古い出品を黙って壊さない（売り手は取り下げられる）。"""
+        from listing.models import TxTemplate
+        from listing.services.purchase_service import _complete_purchase_tx
+        from yp_marketplace.api.errors import MarketError
+
+        draft = self._draft()
+        row = TxTemplate.objects.get(template_id=draft['template_id'])
+        signed = self._buyer_signed_hex(draft)
+        self.listing.gate_pubkey = PrivateKey().public_key().serialize().hex()
+        self.listing.save(update_fields=['gate_pubkey'])
+        with self.assertRaises(MarketError):
+            _complete_purchase_tx(row, signed)
+
+    def test_the_fee_estimate_covers_the_extra_signature(self):
+        """署名 74 バイトを漏らすと ARC が Fees are insufficient で弾く。"""
+        from listing.services.purchase_service import _estimate_tx_size
+        from listing.ordlock.v1.script import lock as lock_v1
+
+        plain = lock_v1(self.seller_pkh, self.payout, self.PRICE)
+        gated = _estimate_tx_size(self.lock, funding_inputs=2, outputs=4)
+        public = _estimate_tx_size(plain, funding_inputs=2, outputs=4)
+        self.assertGreater(gated, public + 74 - 10)
