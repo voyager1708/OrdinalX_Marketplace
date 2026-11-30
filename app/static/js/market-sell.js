@@ -23,6 +23,10 @@
       $("sell-main").classList.add("hidden");
       $("sell-signin").classList.remove("hidden");
     }
+    function gateMode() {
+      const picked = document.querySelector('input[name="sell-gate"]:checked');
+      return picked && picked.value || "public";
+    }
     function price() {
       const raw = Number(($("sell-price") || {}).value || 0);
       return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
@@ -87,18 +91,22 @@
         await window.MarketSign.withMnemonic(async (mnemonic) => {
           const keys = window.NcListing.deriveListingKeys(mnemonic);
           status("\u5E02\u5834\u306B\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u4F5C\u3089\u305B\u3066\u3044\u307E\u3059\u2026");
+          const mode = gateMode();
           const draft = await window.MarketSign.api("/market/api/v1/listings/draft", {
             nft_origin: nft.nft_origin,
             price_satoshis: satoshis,
             payout_script: keys.payoutScriptHex,
-            cancel_pubkey: keys.publicKeyHex
+            cancel_pubkey: keys.publicKeyHex,
+            gate_mode: mode
           });
           status("\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u7AEF\u672B\u3067\u691C\u8A3C\u3057\u3066\u3044\u307E\u3059\u2026");
           window.NcListing.verifyListingDraft(draft, {
             nftLocation: nft.current_nft_location,
             priceSatoshis: satoshis,
             payoutScriptHex: keys.payoutScriptHex,
-            cancelPublicKeyHex: keys.publicKeyHex
+            cancelPublicKeyHex: keys.publicKeyHex,
+            // 画面で選んだモードと draft が一致しなければ署名しない
+            gateMode: mode
           });
           window.NcListing.assertAnnouncedFee(
             satoshis,

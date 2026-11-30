@@ -257,6 +257,17 @@ MARKET_FEE_POLICY_DEFAULT = (os.environ.get("MARKET_FEE_POLICY_DEFAULT")
 MARKET_FEE_WALLET_WIF = (os.environ.get("MARKET_FEE_WALLET_WIF") or "").strip()
 MARKET_FEE_WALLET_ADDRESS = (os.environ.get("MARKET_FEE_WALLET_ADDRESS") or "").strip()
 
+# 市場限定モードのゲート鍵（S021）。**購入の共同署名**にしか使わない。
+# 盗まれても「価格を払って買える」だけで NFT は奪えない（出力は payout に
+# 縛られる）が、hot key なので fee wallet とは**別の鍵**にする。
+# 未設定なら市場限定モードは選べない（公開モードだけになる）。
+MARKET_GATE_WIF = (os.environ.get("MARKET_GATE_WIF") or "").strip()
+
+# 価格の下限（S021 §7 の F）。1 sat の出品は誰にでも持っていかれるので、
+# 本番では意味のある額を要求する。dev は検証のため 1 sat を許す。
+MARKET_MIN_PRICE_SATOSHIS = _env_int("MARKET_MIN_PRICE_SATOSHIS",
+                                     1 if MARKET_ENV == "dev" else 1_000)
+
 # 運営コストのガード（§10）
 MAX_FEE_SATOSHIS_PER_WORK = _env_int("MAX_FEE_SATOSHIS_PER_WORK", 5_000_000)
 MAX_SUBSIDY_SATOSHIS_PER_DAY = _env_int("MAX_SUBSIDY_SATOSHIS_PER_DAY", 5_000_000)

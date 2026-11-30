@@ -48,6 +48,7 @@ from listing.models import (
     TxTemplate,
 )
 from listing.ordlock import decode as decode_ordlock
+from listing.ordlock.gate import is_gated
 from listing.ordlock.v1.unlock import (
     estimate_purchase_unlock_length,
     purchase_unlocking_script,
@@ -114,6 +115,10 @@ def _pick_inputs(utxos: List[Dict[str, Any]], needed: int) -> List[Dict[str, Any
         ErrorCode.INVALID_REQUEST, 400)
 
 
+# 市場限定モードでは解錠に `<市場の署名>` が 1 本増える（push 1 + 署名 73）
+GATE_SIGNATURE_BYTES = 74
+
+
 def _estimate_tx_size(lock_raw: bytes, funding_inputs: int, outputs: int) -> int:
     """
     購入 tx のバイト数の見積もり。
@@ -122,8 +127,14 @@ def _estimate_tx_size(lock_raw: bytes, funding_inputs: int, outputs: int) -> int
     出品の入力は **解錠だけで 1 KB 超**（preimage が scriptCode を丸ごと含む）なので、
     ここを定数で済ませると手数料が足りずに ARC が弾く（実機で踏んだ）。
     余裕を 10% 見る（お釣りの額で出力長は変わらないが、署名長は 1 バイト揺れる）。
+
+    市場限定モード（S021）のロックはゲートの 41 バイトぶん長く、解錠にも署名が
+    1 本増える。`lock_raw` の長さから自動的に前者は入るので、後者を足す。
     """
-    listing_input = 32 + 4 + 4 + estimate_purchase_unlock_length(lock_raw) + 3
+    unlock = estimate_purchase_unlock_length(lock_raw)
+    if is_gated(lock_raw):
+        unlock += GATE_SIGNATURE_BYTES
+    listing_input = 32 + 4 + 4 + unlock + 3
     p2pkh_input = 32 + 4 + 4 + 107 + 1
     p2pkh_output = 8 + 1 + 25
     size = (4 + 1 + listing_input + p2pkh_input * funding_inputs
@@ -442,8 +453,40 @@ def _complete_purchase_tx(row: TxTemplate, signed_hex: str) -> str:
 
     preimage = _purchase_preimage(tx, LISTING_INPUT_INDEX, lock_raw, inputs)
     tx.inputs[LISTING_INPUT_INDEX].unlocking_script = Script(
-        purchase_unlocking_script(ordinal_output, trailing, preimage))
+        purchase_unlocking_script(ordinal_output, trailing, preimage,
+                                  market_signature=_gate_signature(row.listing, preimage)))
     return tx.hex()
+
+
+def _gate_signature(listing, preimage: bytes) -> Optional[bytes]:
+    """市場限定モードの出品なら、購入を共同署名する（S021）。
+
+    署名の範囲は購入の preimage と同じ `ALL|ANYONECANPAY|FORKID` なので、
+    **この出力の組み合わせちょうどそれだけ**の承認になる（mempool から
+    拾って ordinal の宛先を差し替えても通らない）。
+
+    ロックに焼き込まれている鍵（`listing.gate_pubkey`）と手元の鍵が食い違う
+    ときは**署名しない**（鍵を替えた後に古い出品を壊さないため。その出品は
+    購入できなくなるが、売り手は取り下げられる）。
+    """
+    from bsv.constants import SIGHASH
+    from bsv.hash import hash256
+
+    from listing.models import GateMode
+    from listing.services.listing_service import gate_key
+
+    if listing.gate_mode != GateMode.MARKET_ONLY:
+        return None
+
+    key = gate_key()
+    if key is None:
+        raise MarketError('this listing needs the market gate key, which is not configured',
+                          ErrorCode.INTERNAL_ERROR, 503)
+    if listing.gate_pubkey and key.public_key().serialize().hex() != listing.gate_pubkey:
+        raise MarketError('this listing was gated with a different market key',
+                          ErrorCode.INTERNAL_ERROR, 503)
+
+    return key.sign(preimage, hasher=hash256) + bytes([SIGHASH.ALL_ANYONECANPAY_FORKID])
 
 
 def _purchase_preimage(tx, index: int, lock_raw: bytes,

@@ -60,7 +60,35 @@
         </p>
       </section>
 
-      {# ③ 署名して出品 #}
+      {# ③ 誰が買えるか（S021）#}
+      <section aria-labelledby="sell-step3" class="mt-6">
+        <h2 id="sell-step3" class="s006-label mb-2">③ 誰が買えるか</h2>
+        <div class="space-y-2">
+          <label class="flex items-start gap-2">
+            <input type="radio" name="sell-gate" value="public" class="mt-1" checked />
+            <span>
+              <span class="font-medium">公開</span>
+              <span class="s006-meta block">
+                価格を払えば誰でも買えます（外部マーケットからも成立）。買い手が広い反面、
+                <strong>安い価格はそのまま実行されます</strong>。
+              </span>
+            </span>
+          </label>
+          <label id="sell-gate-market-row" class="flex items-start gap-2">
+            <input type="radio" name="sell-gate" value="market_only" class="mt-1" />
+            <span>
+              <span class="font-medium">このマーケット限定</span>
+              <span class="s006-meta block">
+                購入にこのマーケットの署名が必要になります。外部マーケットでは買えません
+                （板にも載りません）。<strong>取り下げはどちらでも売り手の鍵だけ</strong>で
+                できます。
+              </span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      {# ④ 署名して出品 #}
       <section class="mt-6">
         <button type="button" id="sell-submit" class="s006-cta s006-cta--primary w-full" disabled>
           署名して出品する

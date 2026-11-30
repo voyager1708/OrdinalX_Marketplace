@@ -34,6 +34,12 @@
         $('sell-signin').classList.remove('hidden');
     }
 
+    /** 選ばれたモード（S021）。既定は公開（1Sat 互換）。 */
+    function gateMode() {
+        const picked = document.querySelector('input[name="sell-gate"]:checked');
+        return (picked && picked.value) || 'public';
+    }
+
     function price() {
         const raw = Number(($('sell-price') || {}).value || 0);
         return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
@@ -121,11 +127,13 @@
                 const keys = window.NcListing.deriveListingKeys(mnemonic);
 
                 status('市場にテンプレートを作らせています…');
+                const mode = gateMode();
                 const draft = await window.MarketSign.api('/market/api/v1/listings/draft', {
                     nft_origin: nft.nft_origin,
                     price_satoshis: satoshis,
                     payout_script: keys.payoutScriptHex,
                     cancel_pubkey: keys.publicKeyHex,
+                    gate_mode: mode,
                 });
 
                 status('テンプレートを端末で検証しています…');
@@ -134,6 +142,8 @@
                     priceSatoshis: satoshis,
                     payoutScriptHex: keys.payoutScriptHex,
                     cancelPublicKeyHex: keys.publicKeyHex,
+                    // 画面で選んだモードと draft が一致しなければ署名しない
+                    gateMode: mode,
                 });
                 window.NcListing.assertAnnouncedFee(
                     satoshis, draft.fee_bps, draft.fee_satoshis);

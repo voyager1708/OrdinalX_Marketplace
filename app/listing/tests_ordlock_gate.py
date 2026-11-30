@@ -18,7 +18,7 @@ v2 を `OP_2MUL` で失った経緯があるので、ローカルだけでは足
 
 from __future__ import annotations
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from bsv import PrivateKey, Transaction, TransactionInput, TransactionOutput
 from bsv.constants import SIGHASH
@@ -211,3 +211,87 @@ class GateBehaviourTests(TestCase):
         tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
             build_output(1, self.buyer_script), self._trailing(tx), pre).hex())
         self.assertTrue(_validate(tx, 0, plain))
+
+
+@override_settings(MARKET_ENV='dev', MARKET_DEV_PRINCIPALS=['2'],
+                   BE_API_BASE_URL='http://be.invalid:8002',
+                   MARKET_GATE_WIF=PrivateKey().wif())
+class GateModeTests(TestCase):
+    """出品時にモードを選ぶ（S021 §7）。既定は公開（1Sat 互換）のまま。"""
+
+    PRINCIPAL = 2
+    TOKEN = 't'
+    NFT_ORIGIN = 'ab' * 32 + '_0'
+    PAYOUT = p2pkh(bytes([0x22]) * 20).hex()
+
+    def setUp(self):
+        self.cancel_key = PrivateKey()
+        self.cancel_pubkey = self.cancel_key.public_key().serialize().hex()
+
+    def _draft(self, **overrides):
+        from unittest import mock
+
+        from listing.services import listing_service
+
+        kwargs = dict(principal=self.PRINCIPAL, token=self.TOKEN,
+                      nft_origin=self.NFT_ORIGIN, price_satoshis=10_000,
+                      payout_script=self.PAYOUT, cancel_pubkey=self.cancel_pubkey)
+        kwargs.update(overrides)
+        with mock.patch('listing.be_client.BackendClient.nft_script_template') as be:
+            be.side_effect = lambda **kw: {
+                'template_id': 'be-1',
+                'unsigned_transaction_hex': '00',
+                'inputs': [], 'outputs': [{'locking_script': kw['recipient_locking_script'],
+                                           'satoshis': 1}],
+            }
+            return listing_service.create_listing_draft(**kwargs)
+
+    def test_the_default_is_the_public_mode(self):
+        """既定を変えない。1Sat 互換を捨てるのは出品者の選択（S021 §7）。"""
+        from listing.models import GateMode, Listing
+
+        data = self._draft()
+        self.assertEqual(data['gate_mode'], GateMode.PUBLIC)
+        self.assertEqual(data['gate_pubkey'], '')
+        self.assertFalse(is_gated(bytes.fromhex(data['ordlock_script_hex'])))
+        self.assertEqual(Listing.objects.get(id=data['listing_id']).gate_mode,
+                         GateMode.PUBLIC)
+
+    def test_market_only_burns_the_gate_into_the_lock(self):
+        from listing.models import GateMode, Listing
+        from listing.services.listing_service import gate_pubkey
+
+        data = self._draft(gate_mode=GateMode.MARKET_ONLY)
+        lock = bytes.fromhex(data['ordlock_script_hex'])
+        self.assertTrue(is_gated(lock))
+        self.assertEqual(market_pubkey_of(lock), gate_pubkey())
+        self.assertEqual(data['gate_pubkey'], gate_pubkey().hex())
+
+        row = Listing.objects.get(id=data['listing_id'])
+        self.assertEqual(row.gate_mode, GateMode.MARKET_ONLY)
+        self.assertEqual(row.gate_pubkey, gate_pubkey().hex())
+
+    def test_an_unknown_mode_is_refused(self):
+        from yp_marketplace.api.errors import MarketError
+
+        with self.assertRaises(MarketError):
+            self._draft(gate_mode='whatever')
+
+    @override_settings(MARKET_GATE_WIF='')
+    def test_market_only_needs_a_configured_key(self):
+        """鍵が無いのに市場限定で出せてしまうと、買えない出品ができる。"""
+        from listing.models import GateMode
+        from yp_marketplace.api.errors import MarketError
+
+        with self.assertRaises(MarketError) as exc:
+            self._draft(gate_mode=GateMode.MARKET_ONLY)
+        self.assertIn('MARKET_GATE_WIF', str(exc.exception))
+
+    @override_settings(MARKET_MIN_PRICE_SATOSHIS=1_000)
+    def test_a_price_below_the_floor_is_refused(self):
+        """1 sat の出品は 100 sat 程度で持っていかれる（2026-11-26 の実例）。"""
+        from yp_marketplace.api.errors import MarketError
+
+        with self.assertRaises(MarketError) as exc:
+            self._draft(price_satoshis=1)
+        self.assertIn('at least 1000', str(exc.exception))

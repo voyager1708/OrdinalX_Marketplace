@@ -17508,6 +17508,7 @@ zoo`.split("\n"));
     const rec = { username: id.username, ...blob, createdAt: (/* @__PURE__ */ new Date()).toISOString() };
     if (id.paymail) rec.paymail = id.paymail;
     if (id.userId) rec.userId = id.userId;
+    if (overrides && overrides.xpub) rec.xpub = overrides.xpub;
     await idbPut(rec);
   }
   function generateWallet() {
@@ -17594,6 +17595,25 @@ zoo`.split("\n"));
     if (found.matched !== "only") await backfillIdentity(found.key, id);
     return found.key;
   }
+  async function localXpub(overrides) {
+    const key = await resolveLocalKey(overrides);
+    if (!key) return null;
+    const rec = await idbGet(key);
+    return rec && rec.xpub || null;
+  }
+  async function rememberXpub(key, mnemonic) {
+    try {
+      if (!key || !mnemonic) return null;
+      const rec = await idbGet(key);
+      if (!rec) return null;
+      const xpub = xpubFromMnemonic(mnemonic);
+      if (rec.xpub === xpub) return xpub;
+      await idbPut({ ...rec, xpub });
+      return xpub;
+    } catch (e) {
+      return null;
+    }
+  }
   async function readBio(username) {
     const rec = await idbGet(username);
     return rec && rec.bio || null;
@@ -17617,7 +17637,9 @@ zoo`.split("\n"));
       if (key) rec = await idbGet(key);
     }
     if (!rec) throw new Error("no-local-key");
-    return decryptFromBlob(rec, backupPassword);
+    const mnemonic = await decryptFromBlob(rec, backupPassword);
+    await rememberXpub(rec.username, mnemonic);
+    return mnemonic;
   }
   if (typeof window !== "undefined") {
     window.NcWallet = {
@@ -17630,6 +17652,8 @@ zoo`.split("\n"));
       identity,
       resolveKey,
       resolveLocalKey,
+      localXpub,
+      rememberXpub,
       encryptToBlob,
       decryptFromBlob,
       signXpubProof,

@@ -23,7 +23,7 @@ from rest_framework.views import APIView
 
 from chain.models import NftCache
 from listing.be_client import BackendClient
-from listing.models import Listing, ListingStatus, Purchase, PurchaseStatus
+from listing.models import GateMode, Listing, ListingStatus, Purchase, PurchaseStatus
 from listing.queries import blocked_origins, sorted_listings, visible_listings
 from listing.serializers import ListingSerializer, StatsSerializer
 from yp_marketplace.api import ErrorCode, error, success
@@ -223,7 +223,9 @@ class AuthenticatedAPIView(APIView):
 class ListingDraftAPIView(AuthenticatedAPIView):
     @extend_schema(
         summary='出品の未署名テンプレートを作る',
-        description='ordinal を OrdLock へ移すテンプレートを返す。署名は端末、放送は submit。',
+        description='ordinal を OrdLock へ移すテンプレートを返す。署名は端末、放送は submit。'
+                    'gate_mode=public（既定・1Sat 互換で誰でも買える）/ '
+                    'market_only（購入に市場の共同署名が必要。S021）。',
         tags=['market'],
     )
     def post(self, request):
@@ -245,6 +247,8 @@ class ListingDraftAPIView(AuthenticatedAPIView):
             payout_script=str(body['payout_script']),
             cancel_pubkey=str(body['cancel_pubkey']),
             seller_paymail=str(body.get('seller_paymail') or ''),
+            # 誰が買えるか（S021）。未指定なら公開（1Sat 互換）のまま
+            gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
         )
         return success(data)
 

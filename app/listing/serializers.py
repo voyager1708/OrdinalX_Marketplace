@@ -25,6 +25,8 @@ class ListingSerializer(serializers.ModelSerializer):
             'id', 'kind', 'status',
             'nft_origin', 'listed_outpoint', 'listing_txid',
             'price_satoshis', 'fee_bps',
+            # 誰が買えるか（S021）。板の表示と購入画面の案内に使う
+            'gate_mode',
             'seller_paymail',
             'work_title', 'vendor_name', 'rating', 'serial', 'total',
             'created_at', 'activated_at',

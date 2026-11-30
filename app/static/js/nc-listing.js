@@ -21504,6 +21504,30 @@ ${inputLines}
   function lockHex(sellerPkh, payoutScript, priceSatoshis) {
     return bytesToHex2(lock(sellerPkh, payoutScript, priceSatoshis));
   }
+  var GATE_HEAD = new Uint8Array([118, 100, 116, 140, 122]);
+  var GATE_TAIL = new Uint8Array([173, 104]);
+  function gate(marketPubkey) {
+    if (marketPubkey.length !== 33 && marketPubkey.length !== 65) {
+      throw new Error("ordlock-v1: market public key must be 33 or 65 bytes");
+    }
+    const push = encodePush(marketPubkey);
+    const out = new Uint8Array(GATE_HEAD.length + push.length + GATE_TAIL.length);
+    out.set(GATE_HEAD, 0);
+    out.set(push, GATE_HEAD.length);
+    out.set(GATE_TAIL, GATE_HEAD.length + push.length);
+    return out;
+  }
+  function gatedLock(sellerPkh, payoutScript, priceSatoshis, marketPubkey) {
+    const head = gate(marketPubkey);
+    const body = lock(sellerPkh, payoutScript, priceSatoshis);
+    const out = new Uint8Array(head.length + body.length);
+    out.set(head, 0);
+    out.set(body, head.length);
+    return out;
+  }
+  function gatedLockHex(sellerPkh, payoutScript, priceSatoshis, marketPubkey) {
+    return bytesToHex2(gatedLock(sellerPkh, payoutScript, priceSatoshis, marketPubkey));
+  }
   function decode(scriptHex) {
     const hex2 = String(scriptHex || "").toLowerCase();
     const start = hex2.indexOf(PREFIX_HEX2);
@@ -21578,11 +21602,28 @@ ${inputLines}
         `nc-listing: template spends ${location}, not the selected ${expect.nftLocation}`
       );
     }
-    const rebuilt = lockHex(
-      utils_exports.toArray(hash160Hex(expect.cancelPublicKeyHex), "hex"),
-      utils_exports.toArray(expect.payoutScriptHex, "hex"),
-      Number(expect.priceSatoshis)
-    );
+    const wanted = String(expect.gateMode || "public");
+    const mode = String(draft.gate_mode || "public");
+    if (mode !== wanted) {
+      throw new Error(`nc-listing: the draft is ${mode}, not the chosen ${wanted}`);
+    }
+    const sellerPkh = utils_exports.toArray(hash160Hex(expect.cancelPublicKeyHex), "hex");
+    const payout = utils_exports.toArray(expect.payoutScriptHex, "hex");
+    let rebuilt;
+    if (mode === "market_only") {
+      const pubkey = String(draft.gate_pubkey || "");
+      if (!/^0[23][0-9a-f]{64}$|^04[0-9a-f]{128}$/i.test(pubkey)) {
+        throw new Error("nc-listing: market_only draft has no usable gate_pubkey");
+      }
+      rebuilt = gatedLockHex(
+        sellerPkh,
+        payout,
+        Number(expect.priceSatoshis),
+        utils_exports.toArray(pubkey, "hex")
+      );
+    } else {
+      rebuilt = lockHex(sellerPkh, payout, Number(expect.priceSatoshis));
+    }
     if (String(draft.ordlock_script_hex || "").toLowerCase() !== rebuilt) {
       throw new Error("nc-listing: the market's OrdLock does not match the rebuilt one");
     }

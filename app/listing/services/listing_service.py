@@ -26,6 +26,7 @@ from django.utils import timezone
 from listing.be_client import BackendClient
 from listing.models import (
     EventKind,
+    GateMode,
     Listing,
     ListingEvent,
     ListingKind,
@@ -35,6 +36,7 @@ from listing.models import (
 )
 from listing.ordlock import decode as decode_ordlock
 from listing.ordlock import lock as build_ordlock
+from listing.ordlock.gate import gate as gate_script
 from yp_marketplace.api.errors import (
     AlreadyListedError,
     ErrorCode,
@@ -101,14 +103,46 @@ def _assert_allowed_in_dev(principal: int) -> None:
             ErrorCode.NOT_ALLOWED_IN_DEV, 403)
 
 
+def gate_key():
+    """市場限定モードの署名鍵（S021）。env が空なら None（モードを選べない）。"""
+    from bsv import PrivateKey
+
+    wif = (getattr(settings, 'MARKET_GATE_WIF', '') or '').strip()
+    if not wif:
+        return None
+    return PrivateKey(wif)
+
+
+def gate_pubkey() -> Optional[bytes]:
+    key = gate_key()
+    return key.public_key().serialize() if key else None
+
+
 def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                          price_satoshis: int, payout_script: str,
-                         cancel_pubkey: str, seller_paymail: str = '') -> Dict[str, Any]:
+                         cancel_pubkey: str, seller_paymail: str = '',
+                         gate_mode: str = GateMode.PUBLIC) -> Dict[str, Any]:
     """出品の未署名テンプレートを作る。"""
     _assert_allowed_in_dev(principal)
 
     if price_satoshis <= 0:
         raise InvalidRequestError('price_satoshis must be positive')
+    # 1 sat の出品は 100 sat 程度で誰にでも持っていかれる（S021 §7 の F。
+    # 2026-11-26 に実際に起きた）。dev は検証のため 1 sat を許す設定にしてある。
+    floor = int(getattr(settings, 'MARKET_MIN_PRICE_SATOSHIS', 1) or 1)
+    if price_satoshis < floor:
+        raise InvalidRequestError(
+            f'price_satoshis must be at least {floor} '
+            f'(a cheap listing can be taken by anyone who pays it)')
+
+    if gate_mode not in GateMode.values:
+        raise InvalidRequestError(f'unknown gate_mode: {gate_mode}')
+    market_pubkey = None
+    if gate_mode == GateMode.MARKET_ONLY:
+        market_pubkey = gate_pubkey()
+        if market_pubkey is None:
+            raise InvalidRequestError(
+                'market_only listings need MARKET_GATE_WIF to be configured')
     try:
         payout_raw = bytes.fromhex(payout_script)
         cancel_raw = bytes.fromhex(cancel_pubkey)
@@ -125,6 +159,9 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
         payout_script=payout_raw,
         price_satoshis=price_satoshis,
     )
+    if market_pubkey is not None:
+        # 市場限定モード（S021）。v1 のロックは触らず、手前にゲートを置く。
+        locking_script = gate_script(market_pubkey) + locking_script
 
     with transaction.atomic():
         # 二重出品。ordinal UTXO は 1 つしかないので最終的には ARC が落とすが、
@@ -155,6 +192,8 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                 payout_script=payout_script,
                 cancel_pubkey=cancel_pubkey,
                 price_satoshis=price_satoshis,
+                gate_mode=gate_mode,
+                gate_pubkey=market_pubkey.hex() if market_pubkey else '',
                 ordlock_script_hex=locking_script.hex(),
                 status=ListingStatus.DRAFT,
             )
@@ -177,7 +216,8 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
         ListingEvent.objects.create(
             listing=listing, template=row, kind=EventKind.TEMPLATE_ISSUED,
             principal=principal, detail={'nft_origin': nft_origin,
-                                         'price_satoshis': price_satoshis})
+                                         'price_satoshis': price_satoshis,
+                                         'gate_mode': gate_mode})
 
     audit.info('TEMPLATE_ISSUED listing=%s template=%s principal=%s',
                listing.id, row.template_id, principal)
@@ -193,6 +233,9 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
         'template_id': str(row.template_id),
         'tx_fingerprint': fingerprint,
         'ordlock_script_hex': locking_script.hex(),
+        # 端末がロックを組み直して**完全一致**を確かめるために要る（§8.4）
+        'gate_mode': gate_mode,
+        'gate_pubkey': market_pubkey.hex() if market_pubkey else '',
         'price_satoshis': price_satoshis,
         'fee_bps': listing.fee_bps,
         'fee_satoshis': fee_satoshis,

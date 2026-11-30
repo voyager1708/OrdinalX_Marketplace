@@ -32,6 +32,20 @@ class ListingStatus(models.TextChoices):
     INVALID = 'invalid', 'invalid'      # 外部での成約・直接 spend・バーン・delist
 
 
+class GateMode(models.TextChoices):
+    """誰が購入できるか（S021）。
+
+    `public` … OrdLock v1 そのまま。価格を払えば**誰でも**買える（1Sat 互換で
+               外部マーケットからも成立する）
+    `market_only` … ロックの手前にゲートを置き、**購入に市場の署名を要求**する。
+               取り下げは `public` と同じで売り手の鍵だけ（市場の鍵が失われても
+               資産は閉じ込められない）
+    """
+
+    PUBLIC = 'public', 'public'
+    MARKET_ONLY = 'market_only', 'market_only'
+
+
 class Listing(models.Model):
     kind = models.CharField(max_length=16, choices=ListingKind.choices,
                             default=ListingKind.ORDLOCK)
@@ -57,6 +71,13 @@ class Listing(models.Model):
     price_satoshis = models.PositiveBigIntegerField()
     # 一次／二次で分けられるよう Listing 側に固定して持つ（§10）
     fee_bps = models.PositiveIntegerField(default=default_fee_bps)
+
+    # 誰が買えるか（S021）。ロックの形が変わるので**出品ごとに固定**する。
+    gate_mode = models.CharField(max_length=16, choices=GateMode.choices,
+                                 default=GateMode.PUBLIC, db_index=True)
+    # 市場限定モードでロックに焼き込んだ公開鍵。鍵を替えても既存の出品が
+    # 購入できるように、**その出品が要求している鍵**を控えておく
+    gate_pubkey = models.CharField(max_length=130, blank=True)
 
     ordlock_script_hex = models.TextField(blank=True)
     listing_txid = models.CharField(max_length=64, blank=True)
