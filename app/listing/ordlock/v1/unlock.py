@@ -63,13 +63,15 @@ def is_cancel_unlocking_script(script: bytes) -> bool:
 
 def purchase_unlocking_script(ordinal_output: bytes,
                               trailing_outputs: Optional[bytes],
-                              preimage: bytes) -> bytes:
+                              preimage: bytes,
+                              market_signature: Optional[bytes] = None) -> bytes:
     """
     購入の解錠スクリプト: `<出力0> <出力2以降 | OP_0> <preimage> OP_0`。
 
     `ordinal_output`   … **出力 0**（買い手が受け取る 1 sat）の直列化
     `trailing_outputs` … **出力 2 以降**を連結した直列化。無ければ None → OP_0
     `preimage`         … `ALL|ANYONECANPAY|FORKID` の preimage
+    `market_signature` … 市場限定モード（S021）のときだけ。**最下段**に積む
 
     出力 1（売り手への払い）は渡さない。ロックの中に焼き込まれているものを
     契約が自分で使う＝**価格は改竄できない**。
@@ -79,7 +81,9 @@ def purchase_unlocking_script(ordinal_output: bytes,
     if len(preimage) < PREIMAGE_FIXED_LENGTH:
         raise ValueError(f'preimage is too short ({len(preimage)} bytes)')
 
-    script = encode_push(ordinal_output)
+    # ゲートは `OP_DEPTH OP_1SUB OP_ROLL` で最下段を取るので、署名は先頭に積む
+    script = encode_push(market_signature) if market_signature else b''
+    script += encode_push(ordinal_output)
     if trailing_outputs:
         script += encode_push(trailing_outputs)
     else:

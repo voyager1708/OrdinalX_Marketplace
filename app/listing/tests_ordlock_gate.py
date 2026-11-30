@@ -1,0 +1,213 @@
+"""
+市場限定モードのゲート（S021 §4）。
+
+**購入の枝だけ**市場の署名を要求する 41 バイトを、v1 のロックの手前に置く。
+押さえるのは 4 つで、どれか外れるとゲートの意味が無くなる:
+
+  - 市場の署名があれば買える／**無ければ買えない**
+  - 他人の署名では買えない（鍵でなければ通らない）
+  - **署名を流用して ordinal の宛先を差し替えられない**（front-running 耐性。
+    署名の範囲 `ALL|ANYONECANPAY|FORKID` が全出力を含むため）
+  - **取り下げは売り手の鍵だけで通る**（市場の鍵が失われても資産は閉じ込め
+    られない）
+
+判定はローカルのインタプリタ（`bsv.script.spend`）で実際に実行して行う。
+mainnet での受理は S021 §4 の検証 2〜5 で別途確認する（スクリプトの自作は
+v2 を `OP_2MUL` で失った経緯があるので、ローカルだけでは足りない）。
+"""
+
+from __future__ import annotations
+
+from django.test import TestCase
+
+from bsv import PrivateKey, Transaction, TransactionInput, TransactionOutput
+from bsv.constants import SIGHASH
+from bsv.hash import hash160, hash256
+from bsv.script import Script
+from bsv.script.spend import Spend
+
+from listing.ordlock.gate import GATE_LENGTH, gate, gated_lock, is_gated, market_pubkey_of
+from listing.ordlock.v1.script import decode, lock as lock_v1
+from listing.ordlock.v1.unlock import (
+    cancel_unlocking_script,
+    purchase_unlocking_script,
+    serialize_outputs,
+)
+from listing.ordlock.v2.script import build_output, p2pkh
+
+PRICE = 1_000
+LISTED_TXID = 'ab' * 32
+FUND_TXID = 'cd' * 32
+PURCHASE_SIGHASH = SIGHASH.ALL_ANYONECANPAY_FORKID
+CANCEL_SIGHASH = SIGHASH.SINGLE_ANYONECANPAY_FORKID
+
+
+def _input(txid: str, vout: int, satoshis: int, script: bytes) -> TransactionInput:
+    row = TransactionInput(source_txid=txid, source_output_index=vout)
+    row.satoshis = satoshis
+    row.locking_script = Script(script.hex())
+    return row
+
+
+def _validate(tx: Transaction, index: int, locking_script: bytes) -> bool:
+    """1 入力をインタプリタで実行する。失敗は例外で来るので False に畳む。"""
+    spend = Spend({
+        'sourceTXID': tx.inputs[index].source_txid,
+        'sourceOutputIndex': tx.inputs[index].source_output_index,
+        'sourceSatoshis': tx.inputs[index].satoshis,
+        'lockingScript': Script(locking_script.hex()),
+        'transactionVersion': tx.version,
+        'otherInputs': [i for n, i in enumerate(tx.inputs) if n != index],
+        'inputIndex': index,
+        'unlockingScript': tx.inputs[index].unlocking_script,
+        'outputs': tx.outputs,
+        'inputSequence': tx.inputs[index].sequence,
+        'lockTime': tx.locktime,
+    })
+    try:
+        return bool(spend.validate())
+    except Exception:          # noqa: BLE001 — スクリプト失敗は False として見る
+        return False
+
+
+class GateShapeTests(TestCase):
+    def setUp(self):
+        self.market = PrivateKey()
+        self.seller_pkh = hash160(PrivateKey().public_key().serialize())
+        self.payout = p2pkh(bytes([0x22]) * 20)
+
+    def test_the_gate_is_41_bytes(self):
+        self.assertEqual(len(gate(self.market.public_key().serialize())), GATE_LENGTH)
+
+    def test_it_does_not_touch_the_v1_lock(self):
+        """v1 の 860 バイトは 1 バイトも変えない（自作部分を最小にする）。"""
+        plain = lock_v1(self.seller_pkh, self.payout, PRICE)
+        gated = gated_lock(self.seller_pkh, self.payout, PRICE,
+                           self.market.public_key().serialize())
+        self.assertEqual(len(gated), GATE_LENGTH + len(plain))
+        self.assertEqual(gated[GATE_LENGTH:], plain)
+
+    def test_the_market_key_can_be_read_back(self):
+        pub = self.market.public_key().serialize()
+        gated = gated_lock(self.seller_pkh, self.payout, PRICE, pub)
+        self.assertEqual(market_pubkey_of(gated), pub)
+        self.assertTrue(is_gated(gated))
+
+    def test_a_plain_v1_lock_is_not_mistaken_for_a_gated_one(self):
+        self.assertFalse(is_gated(lock_v1(self.seller_pkh, self.payout, PRICE)))
+
+    def test_the_price_still_decodes(self):
+        """板の表示や検算は v1 の decode を通る（offset がずれるだけ）。"""
+        gated = gated_lock(self.seller_pkh, self.payout, PRICE,
+                           self.market.public_key().serialize())
+        listing = decode(gated)
+        self.assertEqual(listing.price_satoshis, PRICE)
+        self.assertEqual(listing.offset, GATE_LENGTH)
+
+
+class GateBehaviourTests(TestCase):
+    """インタプリタで実際に解かせる。"""
+
+    def setUp(self):
+        self.seller = PrivateKey()
+        self.market = PrivateKey()
+        self.buyer = PrivateKey()
+        self.stranger = PrivateKey()
+        self.seller_pkh = hash160(self.seller.public_key().serialize())
+        self.payout = p2pkh(self.seller_pkh)
+        self.buyer_script = p2pkh(hash160(self.buyer.public_key().serialize()))
+        self.lock = gated_lock(self.seller_pkh, self.payout, PRICE,
+                               self.market.public_key().serialize())
+
+    def _purchase_tx(self, with_change=True, lock=None):
+        tx = Transaction()
+        tx.add_input(_input(LISTED_TXID, 0, 1, lock or self.lock))
+        tx.add_input(_input(FUND_TXID, 0, 50_000,
+                            p2pkh(hash160(self.buyer.public_key().serialize()))))
+        tx.add_output(TransactionOutput(
+            locking_script=Script(self.buyer_script.hex()), satoshis=1))
+        tx.add_output(TransactionOutput(
+            locking_script=Script(self.payout.hex()), satoshis=PRICE))
+        if with_change:
+            tx.add_output(TransactionOutput(
+                locking_script=Script(self.buyer_script.hex()), satoshis=48_800))
+        return tx
+
+    def _preimage(self, tx):
+        tx.inputs[0].sighash = PURCHASE_SIGHASH
+        return tx.preimage(0)
+
+    def _sign(self, key, preimage, sighash=PURCHASE_SIGHASH):
+        return key.sign(preimage, hasher=hash256) + bytes([sighash])
+
+    def _trailing(self, tx):
+        return serialize_outputs([(int(o.satoshis), o.locking_script.serialize())
+                                  for o in tx.outputs[2:]]) or None
+
+    def test_a_purchase_signed_by_the_market_goes_through(self):
+        tx = self._purchase_tx()
+        pre = self._preimage(tx)
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, self.buyer_script), self._trailing(tx), pre,
+            market_signature=self._sign(self.market, pre)).hex())
+        self.assertTrue(_validate(tx, 0, self.lock))
+
+    def test_a_purchase_without_the_market_signature_fails(self):
+        """**ここが合格条件**。これが通るならゲートは無意味。"""
+        tx = self._purchase_tx()
+        pre = self._preimage(tx)
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, self.buyer_script), self._trailing(tx), pre).hex())
+        self.assertFalse(_validate(tx, 0, self.lock))
+
+    def test_someone_elses_signature_does_not_work(self):
+        tx = self._purchase_tx()
+        pre = self._preimage(tx)
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, self.buyer_script), self._trailing(tx), pre,
+            market_signature=self._sign(self.stranger, pre)).hex())
+        self.assertFalse(_validate(tx, 0, self.lock))
+
+    def test_the_signature_cannot_be_reused_with_a_different_destination(self):
+        """front-running 耐性。署名は**全出力**を含むので宛先を差し替えられない。"""
+        tx = self._purchase_tx()
+        approved = self._sign(self.market, self._preimage(tx))
+
+        thief = p2pkh(hash160(self.stranger.public_key().serialize()))
+        tx.outputs[0].locking_script = Script(thief.hex())
+        pre = self._preimage(tx)                 # 差し替え後の preimage
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, thief), self._trailing(tx), pre,
+            market_signature=approved).hex())
+        self.assertFalse(_validate(tx, 0, self.lock))
+
+    def test_it_works_without_trailing_outputs(self):
+        """解錠の項目数が変わってもゲートの OP_ROLL がずれない。"""
+        tx = self._purchase_tx(with_change=False)
+        pre = self._preimage(tx)
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, self.buyer_script), None, pre,
+            market_signature=self._sign(self.market, pre)).hex())
+        self.assertTrue(_validate(tx, 0, self.lock))
+
+    def test_cancel_still_needs_only_the_sellers_key(self):
+        """市場の鍵が失われても売り手は引き上げられる。"""
+        tx = Transaction()
+        tx.add_input(_input(LISTED_TXID, 0, 1, self.lock))
+        tx.add_output(TransactionOutput(
+            locking_script=Script(self.payout.hex()), satoshis=1))
+        tx.inputs[0].sighash = CANCEL_SIGHASH
+        pre = tx.preimage(0)
+        tx.inputs[0].unlocking_script = Script(cancel_unlocking_script(
+            self._sign(self.seller, pre, CANCEL_SIGHASH),
+            self.seller.public_key().serialize()).hex())
+        self.assertTrue(_validate(tx, 0, self.lock))
+
+    def test_the_public_mode_is_unaffected(self):
+        """ゲート無しの v1 は今までどおり署名なしで買える（公開モード）。"""
+        plain = lock_v1(self.seller_pkh, self.payout, PRICE)
+        tx = self._purchase_tx(lock=plain)
+        pre = self._preimage(tx)
+        tx.inputs[0].unlocking_script = Script(purchase_unlocking_script(
+            build_output(1, self.buyer_script), self._trailing(tx), pre).hex())
+        self.assertTrue(_validate(tx, 0, plain))
