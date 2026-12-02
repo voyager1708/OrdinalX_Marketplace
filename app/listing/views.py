@@ -253,6 +253,90 @@ class ListingDraftAPIView(AuthenticatedAPIView):
         return success(data)
 
 
+class CustodialCancelAPIView(AuthenticatedAPIView):
+    """custodial 出品の取り下げ（市場が代行・S022）。
+
+    custodial の売り手は OrdLock を解ける鍵を持てないので、出品時に焼き込んだ
+    市場の鍵で解錠する。戻り先は出品時に固定した売り手の受取先だけ。
+    """
+
+    @extend_schema(summary='custodial 出品を取り下げる（市場が代行）', tags=['market'])
+    def post(self, request):
+        body = request.data or {}
+        if not body.get('listing_id'):
+            return error('missing: listing_id', ErrorCode.MISSING_PARAMETER, 400)
+        try:
+            listing_id = int(body['listing_id'])
+        except (TypeError, ValueError):
+            return error('listing_id must be an integer', ErrorCode.INVALID_REQUEST, 400)
+
+        data = cancel_service.cancel_custodial(
+            principal=self.principal_id(request), listing_id=listing_id)
+        return success(data)
+
+
+class CustodialListingDraftAPIView(AuthenticatedAPIView):
+    """custodial 出品のロックを組む（S022）。署名はまだ起きない。
+
+    応答の `ordlock_script_hex` を、画面が **FE の BFF 経由**で BE の
+    `/api/v1/nft/locking-script/send` に渡して署名・放送させる。KEK は BE の
+    セッションにしか無いので、市場（JWT 委譲）からは署名させられない。
+    """
+
+    @extend_schema(
+        summary='custodial 出品のロックを組む',
+        description='NFT を入れる OrdLock を返す。署名と放送は BE（画面が FE の '
+                    'BFF 経由で呼ぶ）。放送後に custodial/confirm で txid を戻す。',
+        tags=['market'],
+    )
+    def post(self, request):
+        body = request.data or {}
+        missing = [k for k in ('nft_origin', 'price_satoshis') if not body.get(k)]
+        if missing:
+            return error(f'missing: {", ".join(missing)}', ErrorCode.MISSING_PARAMETER, 400)
+        try:
+            price = int(body['price_satoshis'])
+        except (TypeError, ValueError):
+            return error('price_satoshis must be an integer', ErrorCode.INVALID_REQUEST, 400)
+
+        data = listing_service.create_custodial_listing_draft(
+            principal=self.principal_id(request),
+            token=self.bearer(request),
+            nft_origin=str(body['nft_origin']),
+            price_satoshis=price,
+            gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
+            seller_paymail=str(body.get('seller_paymail') or ''),
+        )
+        return success(data)
+
+
+class CustodialListingConfirmAPIView(AuthenticatedAPIView):
+    """BE が放送した tx を**チェーンで確かめて**から板に載せる（S022）。"""
+
+    @extend_schema(
+        summary='custodial 出品の放送を確認する',
+        description='BE の応答は鵜呑みにせず、その txid の出力に出品のロックが '
+                    '1 sat で載っていることをチェーンで確かめる。',
+        tags=['market'],
+    )
+    def post(self, request):
+        body = request.data or {}
+        missing = [k for k in ('listing_id', 'txid') if not body.get(k)]
+        if missing:
+            return error(f'missing: {", ".join(missing)}', ErrorCode.MISSING_PARAMETER, 400)
+        try:
+            listing_id = int(body['listing_id'])
+        except (TypeError, ValueError):
+            return error('listing_id must be an integer', ErrorCode.INVALID_REQUEST, 400)
+
+        data = listing_service.confirm_custodial_listing(
+            principal=self.principal_id(request),
+            listing_id=listing_id,
+            txid=str(body['txid']),
+        )
+        return success(data)
+
+
 class ListingSubmitAPIView(AuthenticatedAPIView):
     throttle_classes = [MarketSubmitRateThrottle]
 

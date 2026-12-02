@@ -350,6 +350,195 @@ def submit_listing(*, principal: int, token: str, template_id: str,
             'txid': txid, 'listed_outpoint': listing.listed_outpoint}
 
 
+# ---------------------------------------------------------------------------
+# custodial の出品（S022）
+# ---------------------------------------------------------------------------
+#
+# NC との違いは「誰が鍵を持っているか」だけで、チェーン上の形は同じ OrdLock。
+#
+#   NC        : 端末がロックを組み直して検証 → 端末が署名 → 市場が放送
+#   custodial : **市場がロックを組む** → BE が署名して放送（画面が FE の BFF
+#               経由で呼ぶ。KEK は BE のセッションにしか無い） → 市場は
+#               放送済みの tx を**チェーンで確かめてから**記帳する
+#
+# 取り下げの鍵も違う。custodial の売り手は OrdLock を解ける鍵を持てないので
+# （BE は P2PKH しか署名しない）、**市場のゲート鍵**を焼き込み、取り下げは
+# 市場が代行する。市場にできるのは「売り手のアドレスへ戻す」ことだけで、
+# 奪うことはできない（戻り先は出品時に固定する）。
+
+
+def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: str,
+                                   price_satoshis: int,
+                                   gate_mode: str = GateMode.PUBLIC,
+                                   seller_paymail: str = '') -> Dict[str, Any]:
+    """custodial 出品のロックを組んで DRAFT を作る。署名はまだ起きない。"""
+    _assert_allowed_in_dev(principal)
+
+    if price_satoshis <= 0:
+        raise InvalidRequestError('price_satoshis must be positive')
+    floor = int(getattr(settings, 'MARKET_MIN_PRICE_SATOSHIS', 1) or 1)
+    if price_satoshis < floor:
+        raise InvalidRequestError(
+            f'price_satoshis must be at least {floor} '
+            f'(a cheap listing can be taken by anyone who pays it)')
+    if gate_mode not in GateMode.values:
+        raise InvalidRequestError(f'unknown gate_mode: {gate_mode}')
+
+    # 取り下げの鍵は市場のもの（上のコメント）。無ければ出品させない —
+    # 取り下げられない出品は罠になる。
+    cancel_key = gate_key()
+    if cancel_key is None:
+        raise InvalidRequestError(
+            'custodial listings need MARKET_GATE_WIF to be configured '
+            '(it signs the cancel branch on the seller\'s behalf)')
+    cancel_pubkey = cancel_key.public_key().serialize()
+
+    market_pubkey = None
+    if gate_mode == GateMode.MARKET_ONLY:
+        market_pubkey = gate_pubkey()
+
+    client = BackendClient(token)
+    payout_script = _custodial_payout_script(client)
+
+    locking_script = build_ordlock(
+        seller_pkh=_hash160(cancel_pubkey),
+        payout_script=payout_script,
+        price_satoshis=price_satoshis,
+    )
+    if market_pubkey is not None:
+        locking_script = gate_script(market_pubkey) + locking_script
+
+    with transaction.atomic():
+        open_listing = (Listing.objects
+                        .select_for_update()
+                        .filter(nft_origin=nft_origin,
+                                status__in=[ListingStatus.PENDING, ListingStatus.ACTIVE])
+                        .first())
+        if open_listing is not None:
+            raise AlreadyListedError('this nft is already on the board')
+
+        try:
+            listing = Listing.objects.create(
+                kind=ListingKind.ORDLOCK,
+                nft_origin=nft_origin,
+                seller_principal=principal,
+                seller_paymail=seller_paymail,
+                seller_custodial=True,
+                payout_script=payout_script.hex(),
+                cancel_pubkey=cancel_pubkey.hex(),
+                price_satoshis=price_satoshis,
+                gate_mode=gate_mode,
+                gate_pubkey=market_pubkey.hex() if market_pubkey else '',
+                ordlock_script_hex=locking_script.hex(),
+                status=ListingStatus.DRAFT,
+            )
+        except IntegrityError:
+            raise AlreadyListedError('this nft is already on the board') from None
+
+        ListingEvent.objects.create(
+            listing=listing, kind=EventKind.TEMPLATE_ISSUED, principal=principal,
+            detail={'nft_origin': nft_origin, 'price_satoshis': price_satoshis,
+                    'gate_mode': gate_mode, 'custodial': True})
+
+    audit.info('TEMPLATE_ISSUED(custodial) listing=%s principal=%s', listing.id, principal)
+    fee_satoshis = price_satoshis * listing.fee_bps // 10_000
+    return {
+        'listing_id': listing.id,
+        'ordlock_script_hex': locking_script.hex(),
+        'price_satoshis': price_satoshis,
+        'fee_bps': listing.fee_bps,
+        'fee_satoshis': fee_satoshis,
+        'gate_mode': gate_mode,
+        'payout_script': payout_script.hex(),
+        # 画面はこれを BE（FE の BFF 経由）へ渡して署名・放送させる
+        'send_path': '/api/v1/nft/locking-script/send',
+    }
+
+
+def confirm_custodial_listing(*, principal: int, listing_id: int, txid: str) -> Dict[str, Any]:
+    """BE が放送した tx を**チェーンで確かめて**から PENDING にする。
+
+    市場は BE の応答を鵜呑みにしない。実際にその tx の出力に、こちらが
+    組んだロックが 1 sat で載っていることを見る（NC の submit と同じ検査を、
+    放送済みの tx に対して行う）。
+    """
+    txid = (txid or '').strip().lower()
+    if len(txid) != 64 or any(c not in '0123456789abcdef' for c in txid):
+        raise InvalidRequestError('txid must be a 64-character hex string')
+
+    listing = Listing.objects.filter(pk=listing_id).first()
+    if listing is None:
+        raise MarketError('listing not found', ErrorCode.NOT_FOUND, 404)
+    if listing.seller_principal != principal:
+        raise MarketError('this listing belongs to someone else',
+                          ErrorCode.NOT_OWNER, 403)
+    if not listing.seller_custodial:
+        raise InvalidRequestError('this listing is not a custodial one')
+    if listing.status != ListingStatus.DRAFT:
+        raise MarketError(f'this listing is already {listing.status}',
+                          ErrorCode.TEMPLATE_MISMATCH, 409)
+
+    from bsv import Transaction as BsvTransaction
+
+    from listing.services import chain
+
+    try:
+        parsed = BsvTransaction.from_hex(chain.raw_tx(txid))
+    except Exception as exc:                    # noqa: BLE001
+        raise MarketError(f'could not read {txid[:12]}… from the chain '
+                          f'({exc.__class__.__name__})',
+                          ErrorCode.UPSTREAM_ERROR, 502) from None
+
+    expected = (listing.ordlock_script_hex or '').lower()
+    vout = next((n for n, out in enumerate(parsed.outputs)
+                 if out.locking_script.hex().lower() == expected and out.satoshis == 1), None)
+    if vout is None:
+        raise MarketError('that transaction does not move the ordinal to this listing\'s lock',
+                          ErrorCode.TEMPLATE_MISMATCH, 409)
+
+    with transaction.atomic():
+        listing.listing_txid = txid
+        listing.listed_outpoint = f'{txid}:{vout}'
+        listing.status = ListingStatus.PENDING
+        listing.save(update_fields=['listing_txid', 'listed_outpoint', 'status'])
+        ListingEvent.objects.create(
+            listing=listing, kind=EventKind.BROADCAST_OK, principal=principal,
+            txid=txid, detail={'custodial': True, 'vout': vout})
+
+    audit.info('BROADCAST_OK(custodial) listing=%s txid=%s', listing.id, txid)
+
+    # NC と同じく、ここで 1 件だけ突き合わせて板に出す（§11）
+    try:
+        from listing.services.reconcile_service import reconcile_listing
+        reconcile_listing(listing)
+    except Exception as exc:                    # noqa: BLE001
+        audit.warning('listing=%s post-broadcast reconcile failed: %s', listing.id, exc)
+
+    listing.refresh_from_db(fields=['status'])
+    return {'listing_id': listing.id, 'status': listing.status, 'txid': txid,
+            'listed_outpoint': listing.listed_outpoint}
+
+
+def _custodial_payout_script(client: BackendClient) -> bytes:
+    """売上の受取先（BE が知っている BSV の受金アドレス）。"""
+    from bsv.script import P2PKH
+
+    rows = client.bsv_legacy_addresses()
+    if isinstance(rows, dict):
+        rows = rows.get('Address') or rows.get('addresses') or rows.get('address') or []
+    if isinstance(rows, str):
+        rows = [rows]
+    address = ''
+    for row in rows or []:
+        address = row.get('address') if isinstance(row, dict) else str(row)
+        if address:
+            break
+    if not address:
+        raise MarketError('the backend did not return a payout address',
+                          ErrorCode.UPSTREAM_ERROR, 502)
+    return P2PKH().lock(address).serialize()
+
+
 def _verify_signed_tx(row: TxTemplate, signed_transaction_hex: str) -> Dict[str, Any]:
     """
     署名済み tx が、出したテンプレートと**同じ形**かを確かめる。

@@ -34,6 +34,28 @@
         $('sell-signin').classList.remove('hidden');
     }
 
+    /**
+     * この端末に NC の鍵があるか（S022）。
+     *
+     * 出品の署名を**誰がやるか**はこれで決まる:
+     *   ある → 端末が検証して署名する（NC。従来どおり）
+     *   ない → custodial として扱い、BE に署名させる（鍵は BE のセッションに
+     *           あり、市場からは起こせないので FE の BFF 経由で呼ぶ）
+     */
+    async function hasLocalKey() {
+        try {
+            return !!(window.NcWallet && await window.NcWallet.resolveLocalKey({}));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /** 同一オリジンの FE へ POST するときの CSRF トークン。 */
+    function csrfToken() {
+        const hit = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+        return hit ? decodeURIComponent(hit[1]) : '';
+    }
+
     /** 選ばれたモード（S021）。既定は公開（1Sat 互換）。 */
     function gateMode() {
         const picked = document.querySelector('input[name="sell-gate"]:checked');
@@ -114,6 +136,68 @@
         return div.innerHTML;
     }
 
+    /** 出品できた後の画面。NC でも custodial でも同じ。 */
+    function done(result) {
+        status('');
+        $('sell-main').classList.add('hidden');
+        $('sell-done').classList.remove('hidden');
+        $('sell-txid').textContent = result.txid || '';
+        // チェーンの状態をそのまま見せる。`DOUBLE_SPEND_ATTEMPTED` などは
+        // 「出たが確定していない」ので、黙って成功に見せない
+        const chainStatus = String(result.broadcast_status || '');
+        if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
+            fail(`放送はされましたが、チェーン上の状態は ${chainStatus} です。`
+                + '確定するまで板には出ません。');
+        }
+    }
+
+    /**
+     * custodial の出品（S022）。端末に鍵が無い口座の道。
+     *
+     *   ① 市場がロックを組む（draft）
+     *   ② **FE の BFF 経由で BE に署名・放送させる**（KEK は BE のセッション）
+     *   ③ 市場が放送済みの tx をチェーンで確かめて板に載せる（confirm）
+     *
+     * 端末はロックを検証しない（できない）。そこが NC との違いで、custodial は
+     * 「市場と BE を信頼する」側の取引になる。
+     */
+    async function listCustodial(nft, satoshis) {
+        status('市場が出品のロックを組んでいます…');
+        const draft = await window.MarketSign.api(
+            '/market/api/v1/listings/custodial/draft', {
+                nft_origin: nft.nft_origin,
+                price_satoshis: satoshis,
+                gate_mode: gateMode(),
+            });
+
+        status('ウォレット側で署名しています…');
+        const response = await fetch('/api/v1/nft/locking-script/send', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken(),
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+                nft_origin: nft.nft_origin,
+                recipient_locking_script: draft.ordlock_script_hex,
+            }),
+        });
+        let body = {};
+        try { body = await response.json(); } catch (e) { body = {}; }
+        if (!response.ok || !body.transaction_id) {
+            const reason = body.error || (body.error_code ? body.error_code : '')
+                || `HTTP ${response.status}`;
+            throw new Error(`ウォレット側で署名できませんでした: ${reason}`);
+        }
+
+        status('チェーンで確認しています…');
+        return window.MarketSign.api('/market/api/v1/listings/custodial/confirm', {
+            listing_id: draft.listing_id,
+            txid: body.transaction_id,
+        });
+    }
+
     /** 出品する。検証 → 署名 → 放送（どこで待っているかを出す）。 */
     async function listIt() {
         clearError();
@@ -123,6 +207,11 @@
 
         $('sell-submit').disabled = true;
         try {
+            if (!(await hasLocalKey())) {
+                const result = await listCustodial(nft, satoshis);
+                done(result);
+                return;
+            }
             await window.MarketSign.withMnemonic(async (mnemonic) => {
                 const keys = window.NcListing.deriveListingKeys(mnemonic);
 
@@ -157,17 +246,7 @@
                     signed_transaction_hex: signed,
                 });
 
-                status('');
-                $('sell-main').classList.add('hidden');
-                $('sell-done').classList.remove('hidden');
-                $('sell-txid').textContent = result.txid || '';
-                // チェーンの状態をそのまま見せる。`DOUBLE_SPEND_ATTEMPTED` などは
-                // 「出たが確定していない」ので、黙って成功に見せない
-                const chainStatus = String(result.broadcast_status || '');
-                if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
-                    fail(`放送はされましたが、チェーン上の状態は ${chainStatus} です。`
-                        + '確定するまで板には出ません。');
-                }
+                done(result);
             });
         } catch (error) {
             status('');

@@ -28,6 +28,9 @@ NC_UTXOS_PATH = '/api/v1/nc/utxos/'
 # 買い手の ordinal 受取先。**必ずこれを使う**（§8.3）。BE に登録済みの
 # 導出アドレスでないと、成約後に BE が NFT を再紐付けできず見えなくなる
 NFT_LEGACY_ADDRESS_PATH = '/api/v1/nft/legacy-address'
+# custodial の売上の受取先（S022）。NFT の受取先（m/3/n）とは別で、
+# こちらは BSV の受金アドレス
+BSV_LEGACY_ADDRESS_PATH = '/api/v1/bsv/legacy-address'
 
 TIMEOUT_SECONDS = 30
 # 放送は ARC の応答待ちが入る。BE 側は ARC_CALLBACK_URL が未設定だと
@@ -57,6 +60,10 @@ class BackendClient:
     def nft_legacy_addresses(self) -> Any:
         """BE が NFT の受け先として知っているアドレス（§8.3）。"""
         return self._get(NFT_LEGACY_ADDRESS_PATH)
+
+    def bsv_legacy_addresses(self) -> Any:
+        """BSV の受金アドレス。custodial 出品の**売上の受取先**に使う（S022）。"""
+        return self._get(BSV_LEGACY_ADDRESS_PATH)
 
     # -- テンプレート ---------------------------------------------------
     def nft_script_template(self, nft_origin: str, recipient_locking_script: str,

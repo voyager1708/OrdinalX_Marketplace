@@ -192,9 +192,93 @@ def submit_cancel(*, principal: int, template_id: str, signature_hex: str,
     return {'listing_id': listing.id, 'status': listing.status, 'txid': txid}
 
 
+def cancel_custodial(*, principal: int, listing_id: int) -> Dict[str, Any]:
+    """custodial 出品の取り下げを**市場が代行**する（S022）。
+
+    custodial の売り手は OrdLock を解ける鍵を持てない（BE は P2PKH しか
+    署名しない）ので、出品時に**市場のゲート鍵**を焼き込んである。ここでは
+    その鍵で解錠する。
+
+    市場にできるのは「出品時に固定した戻り先（売り手の受取スクリプト）へ
+    1 sat を返す」ことだけで、奪うことはできない。
+    """
+    from bsv.hash import hash160, hash256
+
+    listing = _load_listing(listing_id, principal)
+    if not listing.seller_custodial:
+        raise InvalidRequestError('this listing is not a custodial one; '
+                                  'sign the cancel on your device instead')
+
+    from listing.services.listing_service import gate_key
+
+    key = gate_key()
+    if key is None:
+        raise MarketError('the market cancel key is not configured',
+                          ErrorCode.INTERNAL_ERROR, 503)
+    public_key = key.public_key().serialize()
+    decoded = decode_ordlock(bytes.fromhex(listing.ordlock_script_hex))
+    if decoded is None or hash160(public_key) != decoded.seller_pkh:
+        raise MarketError('this listing was locked with a different market key',
+                          ErrorCode.INTERNAL_ERROR, 503)
+
+    txid, _, vout = listing.listed_outpoint.partition(':')
+    inputs = [{'txid': txid, 'output_index': int(vout), 'satoshis': 1}]
+    # 戻り先は出品時に固定した売り手の受取先（＝売上の payout と同じ）
+    outputs = [{'locking_script': listing.payout_script, 'satoshis': 1}]
+
+    row = TxTemplate.objects.create(
+        kind=TemplateKind.CANCEL,
+        principal=principal,
+        listing=listing,
+        unsigned_tx_hex='',
+        inputs=inputs,
+        outputs=outputs,
+        tx_fingerprint=tx_fingerprint(inputs, outputs),
+        expires_at=timezone.now() + timedelta(seconds=settings.TX_TEMPLATE_TTL_SECONDS),
+    )
+    ListingEvent.objects.create(listing=listing, template=row,
+                                kind=EventKind.TEMPLATE_ISSUED, principal=principal,
+                                detail={'kind': 'cancel', 'custodial': True})
+
+    def _sign(preimage: bytes):
+        from bsv.constants import SIGHASH
+        return (key.sign(preimage, hasher=hash256)
+                + bytes([SIGHASH.SINGLE_ANYONECANPAY_FORKID]), public_key)
+
+    raw_hex = _assemble_cancel_tx(listing, row, b'\x00' * 71, public_key, signer=_sign)
+
+    try:
+        broadcast_txid = chain.broadcast(raw_hex)
+    except MarketError as exc:
+        ListingEvent.objects.create(listing=listing, template=row,
+                                    kind=EventKind.BROADCAST_FAIL, principal=principal,
+                                    detail={'reason': str(exc), 'custodial': True})
+        audit.warning('BROADCAST_FAIL(cancel/custodial) listing=%s', listing.id)
+        raise
+
+    with transaction.atomic():
+        row.consumed_at = timezone.now()
+        row.save(update_fields=['consumed_at'])
+        listing.status = ListingStatus.CANCELLED
+        listing.closed_at = timezone.now()
+        listing.save(update_fields=['status', 'closed_at'])
+        ListingEvent.objects.create(listing=listing, template=row,
+                                    kind=EventKind.BROADCAST_OK, principal=principal,
+                                    txid=broadcast_txid,
+                                    detail={'kind': 'cancel', 'custodial': True})
+
+    audit.info('BROADCAST_OK(cancel/custodial) listing=%s txid=%s', listing.id, broadcast_txid)
+    return {'listing_id': listing.id, 'status': listing.status, 'txid': broadcast_txid}
+
+
 def _assemble_cancel_tx(listing: Listing, row: TxTemplate,
-                        signature: bytes, public_key: bytes) -> str:
-    """解錠スクリプトを組み、市場の手数料入力を足して署名した生 tx を返す。"""
+                        signature: bytes, public_key: bytes,
+                        signer=None) -> str:
+    """解錠スクリプトを組み、市場の手数料入力を足して署名した生 tx を返す。
+
+    `signer` を渡すと、組み上がった tx の preimage に対して署名し直す
+    （custodial の代行。S022）。端末経路では使わない。
+    """
     from bsv import P2PKH, Script, Transaction, TransactionInput, TransactionOutput
 
     key = chain.fee_wallet_key()
@@ -223,11 +307,12 @@ def _assemble_cancel_tx(listing: Listing, row: TxTemplate,
                           ErrorCode.INTERNAL_ERROR, 500)
 
     tx = Transaction()
-    tx.add_input(TransactionInput(
+    listing_input = TransactionInput(
         source_transaction=listed_source,
         source_output_index=listed_vout,
         unlocking_script=unlocking,
-    ))
+    )
+    tx.add_input(listing_input)
     tx.add_input(TransactionInput(
         source_transaction=fee_source,
         source_output_index=fee_utxo['tx_pos'],
@@ -241,4 +326,16 @@ def _assemble_cancel_tx(listing: Listing, row: TxTemplate,
     from bsv.fee_models import SatoshisPerKilobyte
     tx.fee(SatoshisPerKilobyte(chain.FEE_PER_KB))
     tx.sign()        # 市場の入力だけが署名される（売り手の入力は解錠済み）
+
+    if signer is not None:
+        # custodial の代行（S022）。組み上がった tx の preimage に署名して
+        # 解錠を入れ直す。手数料とお釣りは SINGLE|ANYONECANPAY の対象外なので、
+        # ここで差し替えても署名は壊れない。
+        from bsv.constants import SIGHASH
+
+        listing_input.sighash = SIGHASH.SINGLE_ANYONECANPAY_FORKID
+        preimage = tx.preimage(0)
+        signature, public_key = signer(preimage)
+        listing_input.unlocking_script = Script(
+            cancel_unlocking_script(signature, public_key))
     return tx.hex()

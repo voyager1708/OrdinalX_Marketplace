@@ -72,6 +72,10 @@ class Listing(models.Model):
     # 一次／二次で分けられるよう Listing 側に固定して持つ（§10）
     fee_bps = models.PositiveIntegerField(default=default_fee_bps)
 
+    # 売り手が custodial か（S022）。custodial は端末に鍵が無いので、
+    # ロックは市場が組み、署名は BE が行い、取り下げも市場の鍵で代行する。
+    seller_custodial = models.BooleanField(default=False, db_index=True)
+
     # 誰が買えるか（S021）。ロックの形が変わるので**出品ごとに固定**する。
     gate_mode = models.CharField(max_length=16, choices=GateMode.choices,
                                  default=GateMode.PUBLIC, db_index=True)

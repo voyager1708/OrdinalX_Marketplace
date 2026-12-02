@@ -23,6 +23,17 @@
       $("sell-main").classList.add("hidden");
       $("sell-signin").classList.remove("hidden");
     }
+    async function hasLocalKey() {
+      try {
+        return !!(window.NcWallet && await window.NcWallet.resolveLocalKey({}));
+      } catch (e) {
+        return false;
+      }
+    }
+    function csrfToken() {
+      const hit = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+      return hit ? decodeURIComponent(hit[1]) : "";
+    }
     function gateMode() {
       const picked = document.querySelector('input[name="sell-gate"]:checked');
       return picked && picked.value || "public";
@@ -81,6 +92,55 @@
       div.textContent = String(value == null ? "" : value);
       return div.innerHTML;
     }
+    function done(result) {
+      status("");
+      $("sell-main").classList.add("hidden");
+      $("sell-done").classList.remove("hidden");
+      $("sell-txid").textContent = result.txid || "";
+      const chainStatus = String(result.broadcast_status || "");
+      if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
+        fail(`\u653E\u9001\u306F\u3055\u308C\u307E\u3057\u305F\u304C\u3001\u30C1\u30A7\u30FC\u30F3\u4E0A\u306E\u72B6\u614B\u306F ${chainStatus} \u3067\u3059\u3002\u78BA\u5B9A\u3059\u308B\u307E\u3067\u677F\u306B\u306F\u51FA\u307E\u305B\u3093\u3002`);
+      }
+    }
+    async function listCustodial(nft, satoshis) {
+      status("\u5E02\u5834\u304C\u51FA\u54C1\u306E\u30ED\u30C3\u30AF\u3092\u7D44\u3093\u3067\u3044\u307E\u3059\u2026");
+      const draft = await window.MarketSign.api(
+        "/market/api/v1/listings/custodial/draft",
+        {
+          nft_origin: nft.nft_origin,
+          price_satoshis: satoshis,
+          gate_mode: gateMode()
+        }
+      );
+      status("\u30A6\u30A9\u30EC\u30C3\u30C8\u5074\u3067\u7F72\u540D\u3057\u3066\u3044\u307E\u3059\u2026");
+      const response = await fetch("/api/v1/nft/locking-script/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken()
+        },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          nft_origin: nft.nft_origin,
+          recipient_locking_script: draft.ordlock_script_hex
+        })
+      });
+      let body = {};
+      try {
+        body = await response.json();
+      } catch (e) {
+        body = {};
+      }
+      if (!response.ok || !body.transaction_id) {
+        const reason = body.error || (body.error_code ? body.error_code : "") || `HTTP ${response.status}`;
+        throw new Error(`\u30A6\u30A9\u30EC\u30C3\u30C8\u5074\u3067\u7F72\u540D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F: ${reason}`);
+      }
+      status("\u30C1\u30A7\u30FC\u30F3\u3067\u78BA\u8A8D\u3057\u3066\u3044\u307E\u3059\u2026");
+      return window.MarketSign.api("/market/api/v1/listings/custodial/confirm", {
+        listing_id: draft.listing_id,
+        txid: body.transaction_id
+      });
+    }
     async function listIt() {
       clearError();
       const nft = state.selected;
@@ -88,6 +148,11 @@
       if (!nft || !satoshis) return;
       $("sell-submit").disabled = true;
       try {
+        if (!await hasLocalKey()) {
+          const result = await listCustodial(nft, satoshis);
+          done(result);
+          return;
+        }
         await window.MarketSign.withMnemonic(async (mnemonic) => {
           const keys = window.NcListing.deriveListingKeys(mnemonic);
           status("\u5E02\u5834\u306B\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u4F5C\u3089\u305B\u3066\u3044\u307E\u3059\u2026");
@@ -120,14 +185,7 @@
             template_id: draft.template_id,
             signed_transaction_hex: signed
           });
-          status("");
-          $("sell-main").classList.add("hidden");
-          $("sell-done").classList.remove("hidden");
-          $("sell-txid").textContent = result.txid || "";
-          const chainStatus = String(result.broadcast_status || "");
-          if (chainStatus && !/SEEN_ON_NETWORK|MINED/i.test(chainStatus)) {
-            fail(`\u653E\u9001\u306F\u3055\u308C\u307E\u3057\u305F\u304C\u3001\u30C1\u30A7\u30FC\u30F3\u4E0A\u306E\u72B6\u614B\u306F ${chainStatus} \u3067\u3059\u3002\u78BA\u5B9A\u3059\u308B\u307E\u3067\u677F\u306B\u306F\u51FA\u307E\u305B\u3093\u3002`);
-          }
+          done(result);
         });
       } catch (error) {
         status("");

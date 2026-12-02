@@ -13,6 +13,14 @@ urlpatterns = [
     # 出品（認証必須・§6）。Phase 2
     path('listings/draft', views.ListingDraftAPIView.as_view(), name='listing-draft'),
     path('listings/submit', views.ListingSubmitAPIView.as_view(), name='listing-submit'),
+    # custodial の出品（S022）。鍵は BE にあるので draft → （画面が FE の BFF
+    # 経由で BE に署名・放送させる）→ confirm の 3 段になる
+    path('listings/custodial/draft', views.CustodialListingDraftAPIView.as_view(),
+         name='listing-custodial-draft'),
+    path('listings/custodial/confirm', views.CustodialListingConfirmAPIView.as_view(),
+         name='listing-custodial-confirm'),
+    path('listings/custodial/cancel', views.CustodialCancelAPIView.as_view(),
+         name='listing-custodial-cancel'),
     path('listings/<int:listing_id>/cancel/draft',
          views.ListingCancelDraftAPIView.as_view(), name='cancel-draft'),
     path('listings/<int:listing_id>/cancel/submit',
