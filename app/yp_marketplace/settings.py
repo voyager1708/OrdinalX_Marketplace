@@ -300,6 +300,13 @@ THUMB_MAX_BYTES = _env_int("THUMB_MAX_BYTES", 50 * 1024)
 THUMB_MAX_EDGE_PX = _env_int("THUMB_MAX_EDGE_PX", 512)
 THUMB_CACHE_MAX_BYTES_TOTAL = _env_int("THUMB_CACHE_MAX_BYTES_TOTAL", 256 * 1024 * 1024)
 
+# PDF のサムネイル（1 ページ目をラスタライズ）。描画は**別プロセス**で行い、
+# 時間切れで打ち切る。pypdfium2 が入っていない環境では自動的に無効になる
+# （描画に失敗したら None を返すだけで、他の形式には影響しない）。
+THUMB_PDF_ENABLED = (os.environ.get("THUMB_PDF_ENABLED", "true").strip().lower()
+                     not in ("0", "false", "no"))
+THUMB_PDF_TIMEOUT_SECONDS = _env_int("THUMB_PDF_TIMEOUT_SECONDS", 20)
+
 
 # =============================================================================
 # パスワード検証

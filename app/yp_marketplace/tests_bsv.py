@@ -35,7 +35,12 @@ class BsvSdkTests(SimpleTestCase):
         """
         from pathlib import Path
         from django.conf import settings
-        requirements = (Path(settings.BASE_DIR).parent / 'requirements.txt').read_text()
+        # コンテナには requirements.txt が無い（bind mount は app/ だけ）。
+        # チェックアウトで走らせたときだけ見る。
+        path = Path(settings.BASE_DIR).parent / 'requirements.txt'
+        if not path.is_file():
+            self.skipTest('requirements.txt が無い環境（コンテナ内）')
+        requirements = path.read_text()
         pinned = [line for line in requirements.splitlines()
                   if line.strip() and not line.strip().startswith('#')
                   and 'bsv' in line.lower()]

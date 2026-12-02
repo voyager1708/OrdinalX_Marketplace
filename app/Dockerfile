@@ -65,6 +65,13 @@ COPY --from=builder /usr/src/app/wheels /wheels
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install --no-cache /wheels/*
 
+# PDF のサムネイル（chain/thumbs.py）。PDFium を同梱した wheel なので
+# システムパッケージは要らない。**requirements.txt には入れない** — 入れると
+# builder の pip wheel 層が毎回作り直しになる（bsv-sdk の native ビルドごと）。
+# 描画は別プロセスに隔離して実行する（利用者投稿の PDF を web プロセスで
+# 開かないため。thumbs.py の _render_pdf_first_page）。
+RUN pip install --no-cache-dir pypdfium2==4.30.0
+
 # アプリ本体。実行時は bind mount が上に被さるので、ここで焼くのは
 # 「mount を外しても動く」ことを保つための控え（FE と同じ考え方）。
 COPY app $APP_HOME

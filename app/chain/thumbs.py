@@ -6,7 +6,8 @@
 「画像のふりをした何か」をそのまま配ることになる）。
 
 守ること:
-  - 画像だけ。それ以外は作らない（テキストや動画はアイコンのまま）
+  - 画像と **PDF の 1 ページ目**だけ。それ以外は作らない（テキストや動画は
+    アイコンのまま）
   - 1 件 `THUMB_MAX_BYTES`（既定 50 KB）・長辺 `THUMB_MAX_EDGE_PX`（既定 512px）
   - 総量 `THUMB_CACHE_MAX_BYTES_TOTAL` を超えたら **LRU で捨てる**
   - 取れなかったことも記録する（毎回ゲートウェイへ行かない）
@@ -41,6 +42,11 @@ ALLOWED_PREFIX = 'image/'
 # アニメーションや SVG は再エンコードの対象外（SVG はスクリプトを含み得る）
 SKIP_SUBTYPES = ('svg+xml',)
 
+# PDF は 1 ページ目をラスタライズしてから同じ経路に乗せる（§7.5）。
+# 同人誌のような PDF 作品が板で見分けられないと、表紙が無いのと同じになる。
+PDF_TYPES = ('application/pdf', 'application/x-pdf')
+PDF_MAGIC = b'%PDF-'
+
 
 def fetch_and_store(origin: str) -> Optional[NftCache]:
     """本体を取ってサムネを作り、キャッシュに入れる。作れなければ None。"""
@@ -58,7 +64,7 @@ def fetch_and_store(origin: str) -> Optional[NftCache]:
         row.save(update_fields=['content_type', 'fetched_at'])
         return None
 
-    thumb = _encode(content)
+    thumb = _encode(content, content_type)
     if thumb is None:
         row.save(update_fields=['content_type', 'fetched_at'])
         return None
@@ -100,20 +106,92 @@ def _fetch(origin: str):
     return None, None
 
 
+def _is_pdf(content_type: Optional[str]) -> bool:
+    kind = (content_type or '').lower().split(';')[0].strip()
+    return kind in PDF_TYPES and bool(getattr(settings, 'THUMB_PDF_ENABLED', True))
+
+
 def _is_thumbnailable(content_type: Optional[str]) -> bool:
     kind = (content_type or '').lower()
+    if _is_pdf(kind):
+        return True
     if not kind.startswith(ALLOWED_PREFIX):
         return False
     return not any(kind.endswith(skip) for skip in SKIP_SUBTYPES)
 
 
-def _encode(content: bytes) -> Optional[bytes]:
-    """長辺を縮めて WebP に**再エンコード**する。読めなければ None。"""
+# 1 ページ目を PNG にして標準出力へ返すだけの小さなプログラム。
+# **別プロセスで動かす**のが要点: 利用者が刻んだ PDF を web プロセスの中で
+# 開かない（パーサの事故が刺さる面を分ける）。時間も別プロセスなら切れる。
+_RENDER_SOURCE = """
+import sys
+import pypdfium2 as pdfium
+
+data = sys.stdin.buffer.read()
+doc = pdfium.PdfDocument(data)
+try:
+    if len(doc) < 1:
+        raise SystemExit(2)
+    page = doc[0]
+    bitmap = page.render(scale=RENDER_SCALE)
+    image = bitmap.to_pil().convert('RGB')
+    image.save(sys.stdout.buffer, format='PNG')
+finally:
+    doc.close()
+"""
+
+
+def _render_pdf_first_page(content: bytes) -> Optional[bytes]:
+    """PDF の 1 ページ目を PNG にする。描けなければ None。
+
+    pypdfium2（PDFium 同梱の wheel）を**子プロセス**で使う。落ちても
+    時間切れでも、こちらは None を返すだけで worker も画面も巻き込まない。
+    """
+    import subprocess
+    import sys
+
+    if not content.startswith(PDF_MAGIC):
+        return None          # 宣言が PDF でも中身が違うなら触らない
+
+    max_edge = int(getattr(settings, 'THUMB_MAX_EDGE_PX', 512))
+    timeout = int(getattr(settings, 'THUMB_PDF_TIMEOUT_SECONDS', 20))
+    # 1 ページ目の長辺が max_edge 程度になる倍率（PDF の 1pt = 1/72 inch）。
+    # 大きすぎる倍率で巨大なビットマップを作らないよう、上限も掛ける。
+    scale = min(max(max_edge / 612.0, 0.5), 2.0)
+
+    source = _RENDER_SOURCE.replace('RENDER_SCALE', repr(scale))
+    try:
+        done = subprocess.run([sys.executable, '-c', source], input=content,
+                              capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        logger.info('pdf render timed out after %ss', timeout)
+        return None
+    except Exception as exc:                # noqa: BLE001 — 実行自体の失敗
+        logger.info('pdf render could not start: %s', exc.__class__.__name__)
+        return None
+
+    if done.returncode != 0 or not done.stdout:
+        detail = (done.stderr or b'')[-200:].decode('utf-8', 'replace').strip()
+        logger.info('pdf render failed (rc=%s) %s', done.returncode, detail)
+        return None
+    return done.stdout
+
+
+def _encode(content: bytes, content_type: Optional[str] = None) -> Optional[bytes]:
+    """長辺を縮めて WebP に**再エンコード**する。読めなければ None。
+
+    PDF は先に 1 ページ目をラスタライズしてから、画像と同じ道を通す。
+    """
     try:
         from PIL import Image
     except ImportError:                     # pragma: no cover
         logger.warning('Pillow is not installed; thumbnails are disabled')
         return None
+
+    if _is_pdf(content_type) or content.startswith(PDF_MAGIC):
+        content = _render_pdf_first_page(content)
+        if content is None:
+            return None
 
     max_edge = getattr(settings, 'THUMB_MAX_EDGE_PX', 512)
     max_bytes = getattr(settings, 'THUMB_MAX_BYTES', 50 * 1024)
