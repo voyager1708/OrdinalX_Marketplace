@@ -22,7 +22,7 @@
     <div class="flex items-center justify-between mb-6">
       <div>
         <p class="s006-eyebrow">Marketplace</p>
-        <h1 class="s006-sub font-semibold">{{ listing.work.title|default:"作品"|truncatechars:30 }}</h1>
+        <h1 class="s006-sub font-semibold">{% if listing.title %}{{ listing.title|truncatechars:30 }}{% elif listing.work %}{{ listing.work.title|truncatechars:30 }}{% else %}（名称未設定）{% endif %}</h1>
       </div>
       <a href="{% url 'index' %}" class="s006-tap rounded-full" aria-label="板へ戻る">
         <i class="bi bi-arrow-left text-xl" aria-hidden="true"></i>
@@ -36,11 +36,15 @@
            onerror="this.parentElement.remove()">
     </div>
 
+    {% if listing.description %}
+      <p class="s006-meta mb-5 whitespace-pre-line">{{ listing.description }}</p>
+    {% endif %}
+
     <dl class="s006-txlist" role="list">
       <div class="s006-tx">
         <div class="s006-tx__body">
           <dt class="s006-meta">出品者</dt>
-          <dd class="s006-tx__title">{{ listing.work.vendor.name|default:"—" }}</dd>
+          <dd class="s006-tx__title">{% if listing.seller_nickname %}{{ listing.seller_nickname }}{% elif listing.work %}{{ listing.work.vendor.name|default:"名無しの出品者" }}{% else %}名無しの出品者{% endif %}</dd>
         </div>
       </div>
       <div class="s006-tx">
@@ -59,6 +63,24 @@
               data-fee-bps="{{ listing.fee_bps }}">—</dd>
         </div>
       </div>
+      {% comment %}
+      識別子は**ここ（詳細）だけ**に出す。一覧に並べても何の作品か分からない
+      （2026-12-03 の指摘）。チェーンで追えるように origin と出品 tx の両方を出す。
+      {% endcomment %}
+      <div class="s006-tx">
+        <div class="s006-tx__body">
+          <dt class="s006-meta">作品の識別子（origin）</dt>
+          <dd class="s006-num text-xs break-all">{{ listing.nft_origin }}</dd>
+        </div>
+      </div>
+      {% if listing.listing_txid %}
+        <div class="s006-tx">
+          <div class="s006-tx__body">
+            <dt class="s006-meta">出品の取引（txid）</dt>
+            <dd class="s006-num text-xs break-all">{{ listing.listing_txid }}</dd>
+          </div>
+        </div>
+      {% endif %}
     </dl>
 
     <div id="buy-signin" class="s006-empty hidden mt-6">

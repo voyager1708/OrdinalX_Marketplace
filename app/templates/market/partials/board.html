@@ -24,17 +24,26 @@
         ゲートウェイを直接参照しない）。無い作品は 404 が返るのでアイコンに戻す。
         {% endcomment %}
         <a href="{% url 'buy' listing.id %}" class="s006-tx__icon s006-tap overflow-hidden"
-           aria-label="{{ listing.work.title|default:listing.nft_origin|truncatechars:20 }} を見る">
+           aria-label="{% if listing.title %}{{ listing.title|truncatechars:20 }}{% elif listing.work %}{{ listing.work.title|truncatechars:20 }}{% else %}この作品{% endif %} を見る">
           <img src="{% url 'market:nft-thumb' listing.nft_origin %}" alt="" loading="lazy"
                class="w-full h-full object-cover rounded-lg"
                onerror="this.replaceWith(Object.assign(document.createElement('i'), {className: 'bi bi-image'}))">
         </a>
+        {% comment %}
+        題名と概要は出品時に NFT のメタデータから取ったもの（Listing.title /
+        description）。**txid（nft_origin）は一覧に出さない** — 作品名の代わりに
+        txid が並んでも何の作品か分からない（2026-12-03 の指摘）。
+        識別子は詳細画面で出す。
+        {% endcomment %}
         <div class="s006-tx__body">
           <p class="s006-tx__title">
-            <a href="{% url 'buy' listing.id %}">{{ listing.work.title|default:listing.nft_origin|truncatechars:38 }}</a>
+            <a href="{% url 'buy' listing.id %}">{% if listing.title %}{{ listing.title|truncatechars:38 }}{% elif listing.work %}{{ listing.work.title|truncatechars:38 }}{% else %}（名称未設定）{% endif %}</a>
           </p>
+          {% if listing.description %}
+            <p class="s006-meta">{{ listing.description|truncatechars:60 }}</p>
+          {% endif %}
           <p class="s006-meta">
-            {{ listing.work.vendor.name|default:"—" }}
+            {% if listing.seller_nickname %}{{ listing.seller_nickname }}{% elif listing.work %}{{ listing.work.vendor.name|default:"名無しの出品者" }}{% else %}名無しの出品者{% endif %}
             {% if listing.edition %}・#{{ listing.edition.serial }}/{{ listing.edition.total }}{% endif %}
           </p>
         </div>

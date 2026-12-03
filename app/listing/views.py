@@ -211,9 +211,12 @@ class AuthenticatedAPIView(APIView):
 
     throttle_classes = [MarketDraftRateThrottle]
 
+    def _principal(self, request):
+        """イントロスペクションで確定した「誰か」。表示名もここから取る。"""
+        return getattr(request, 'market_principal', None) or request.auth
+
     def principal_id(self, request) -> int:
-        principal = getattr(request, 'market_principal', None) or request.auth
-        return int(principal.be_user_id)
+        return int(self._principal(request).be_user_id)
 
     def bearer(self, request) -> str:
         header = request.META.get('HTTP_AUTHORIZATION', '')
@@ -246,7 +249,8 @@ class ListingDraftAPIView(AuthenticatedAPIView):
             price_satoshis=price,
             payout_script=str(body['payout_script']),
             cancel_pubkey=str(body['cancel_pubkey']),
-            seller_paymail=str(body.get('seller_paymail') or ''),
+            seller_paymail=self._principal(request).paymail,
+            seller_nickname=self._principal(request).nickname,
             # 誰が買えるか（S021）。未指定なら公開（1Sat 互換）のまま
             gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
         )
@@ -305,7 +309,8 @@ class CustodialListingDraftAPIView(AuthenticatedAPIView):
             nft_origin=str(body['nft_origin']),
             price_satoshis=price,
             gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
-            seller_paymail=str(body.get('seller_paymail') or ''),
+            seller_paymail=self._principal(request).paymail,
+            seller_nickname=self._principal(request).nickname,
         )
         return success(data)
 

@@ -62,6 +62,9 @@ class Listing(models.Model):
 
     seller_principal = models.PositiveBigIntegerField(db_index=True)
     seller_paymail = models.CharField(max_length=255, blank=True)
+    # 板に出す「出品者」の表示名（プロフィールのニックネーム。2026-12-03）。
+    # **出品時の値で固定する** — あとで本人が変えても、売れた当時の表示は動かさない
+    seller_nickname = models.CharField(max_length=50, blank=True)
 
     # 売上の受取先と、キャンセル鍵（S009 §4.2「キャンセル鍵の扱い」）
     payout_script = models.CharField(max_length=512)
@@ -71,6 +74,12 @@ class Listing(models.Model):
     price_satoshis = models.PositiveBigIntegerField()
     # 一次／二次で分けられるよう Listing 側に固定して持つ（§10）
     fee_bps = models.PositiveIntegerField(default=default_fee_bps)
+
+    # 板に出す題名と概要。**出品時に NFT のメタデータから取る**（作品
+    # （product.Work）を持たない ordlock の出品は、これが無いと txid が
+    # そのまま並んで何の作品か分からない。2026-12-03 の指摘）。
+    title = models.CharField(max_length=255, blank=True)
+    description = models.TextField(blank=True)
 
     # 売り手が custodial か（S022）。custodial は端末に鍵が無いので、
     # ロックは市場が組み、署名は BE が行い、取り下げも市場の鍵で代行する。

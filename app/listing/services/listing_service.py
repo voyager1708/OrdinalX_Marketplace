@@ -121,6 +121,7 @@ def gate_pubkey() -> Optional[bytes]:
 def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                          price_satoshis: int, payout_script: str,
                          cancel_pubkey: str, seller_paymail: str = '',
+                         seller_nickname: str = '',
                          gate_mode: str = GateMode.PUBLIC) -> Dict[str, Any]:
     """出品の未署名テンプレートを作る。"""
     _assert_allowed_in_dev(principal)
@@ -174,7 +175,9 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
         if open_listing is not None:
             raise AlreadyListedError('this nft is already on the board')
 
-        template = BackendClient(token).nft_script_template(
+        client = BackendClient(token)
+        display = _nft_display(client, nft_origin)
+        template = client.nft_script_template(
             nft_origin=nft_origin,
             recipient_locking_script=locking_script.hex(),
         )
@@ -189,11 +192,14 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                 nft_origin=nft_origin,
                 seller_principal=principal,
                 seller_paymail=seller_paymail,
+                seller_nickname=seller_nickname,
                 payout_script=payout_script,
                 cancel_pubkey=cancel_pubkey,
                 price_satoshis=price_satoshis,
                 gate_mode=gate_mode,
                 gate_pubkey=market_pubkey.hex() if market_pubkey else '',
+                title=display['title'],
+                description=display['description'],
                 ordlock_script_hex=locking_script.hex(),
                 status=ListingStatus.DRAFT,
             )
@@ -370,7 +376,8 @@ def submit_listing(*, principal: int, token: str, template_id: str,
 def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: str,
                                    price_satoshis: int,
                                    gate_mode: str = GateMode.PUBLIC,
-                                   seller_paymail: str = '') -> Dict[str, Any]:
+                                   seller_paymail: str = '',
+                                   seller_nickname: str = '') -> Dict[str, Any]:
     """custodial 出品のロックを組んで DRAFT を作る。署名はまだ起きない。"""
     _assert_allowed_in_dev(principal)
 
@@ -399,6 +406,7 @@ def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: st
 
     client = BackendClient(token)
     payout_script = _custodial_payout_script(client)
+    display = _nft_display(client, nft_origin)
 
     locking_script = build_ordlock(
         seller_pkh=_hash160(cancel_pubkey),
@@ -423,12 +431,15 @@ def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: st
                 nft_origin=nft_origin,
                 seller_principal=principal,
                 seller_paymail=seller_paymail,
+                seller_nickname=seller_nickname,
                 seller_custodial=True,
                 payout_script=payout_script.hex(),
                 cancel_pubkey=cancel_pubkey.hex(),
                 price_satoshis=price_satoshis,
                 gate_mode=gate_mode,
                 gate_pubkey=market_pubkey.hex() if market_pubkey else '',
+                title=display['title'],
+                description=display['description'],
                 ordlock_script_hex=locking_script.hex(),
                 status=ListingStatus.DRAFT,
             )
@@ -517,6 +528,39 @@ def confirm_custodial_listing(*, principal: int, listing_id: int, txid: str) -> 
     listing.refresh_from_db(fields=['status'])
     return {'listing_id': listing.id, 'status': listing.status, 'txid': txid,
             'listed_outpoint': listing.listed_outpoint}
+
+
+def _nft_display(client: BackendClient, nft_origin: str) -> Dict[str, str]:
+    """板に出す題名と概要を、**その NFT のメタデータから**取る。
+
+    ordlock の出品は `product.Work` を持たないので、これが無いと板に
+    `nft_origin`（txid 由来）がそのまま並ぶ（2026-12-03 の指摘）。
+    出どころは BE の所有一覧で、題名は MAP の `name`、概要は
+    `additional_info`（＝ inscription の `subTypeData`）。
+    取れなくても出品は止めない — 題名が無いだけ。
+    """
+    blank = {'title': '', 'description': ''}
+    try:
+        rows = client.list_nfts()
+    except Exception as exc:                    # noqa: BLE001 — 表示のための寄り道
+        logger.info('could not read the nft list for %s: %s',
+                    nft_origin[:20], exc.__class__.__name__)
+        return blank
+    if isinstance(rows, dict):
+        rows = rows.get('results') or rows.get('nfts') or []
+
+    for row in rows or []:
+        if str(row.get('nft_origin') or '') != nft_origin:
+            continue
+        metadata = row.get('metadata') or {}
+        map_data = metadata.get('MAP') if isinstance(metadata, dict) else None
+        map_data = map_data if isinstance(map_data, dict) else {}
+        title = (row.get('name') or map_data.get('name')
+                 or row.get('original_file_name') or '')
+        description = (row.get('additional_info') or map_data.get('subTypeData')
+                       or row.get('description') or '')
+        return {'title': str(title)[:255], 'description': str(description)[:2000]}
+    return blank
 
 
 def _custodial_payout_script(client: BackendClient) -> bytes:

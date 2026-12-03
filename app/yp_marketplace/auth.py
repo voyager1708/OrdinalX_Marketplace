@@ -58,6 +58,9 @@ class Principal:
     be_user_id: int
     username: str = ''
     paymail: str = ''
+    # プロフィールの表示名（2026-12-03）。板の「出品者」はこれを出す。
+    # 空なら呼ぶ側が paymail に落とす（勝手な既定を作らない）
+    nickname: str = ''
     account_type: str = ''
     profile_picture_url: str = ''
 
@@ -132,6 +135,7 @@ class BEIntrospectionVerifier(TokenVerifier):
             be_user_id=principal_id,
             username=str(info.get('username') or ''),
             paymail=str(info.get('paymail') or ''),
+            nickname=str(info.get('nickname') or ''),
             # BE の user/info は account_type を返さない。空＝不明のまま扱う
             # （キットは不明ならラベルを出さない作りになっている）
             account_type=str(info.get('account_type') or ''),

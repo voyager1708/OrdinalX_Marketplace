@@ -27,7 +27,9 @@ class ListingSerializer(serializers.ModelSerializer):
             'price_satoshis', 'fee_bps',
             # 誰が買えるか（S021）。板の表示と購入画面の案内に使う
             'gate_mode',
-            'seller_paymail',
+            # 板に出す題名と概要（出品時に NFT のメタデータから取る）
+            'title', 'description',
+            'seller_paymail', 'seller_nickname',
             'work_title', 'vendor_name', 'rating', 'serial', 'total',
             'created_at', 'activated_at',
         )
