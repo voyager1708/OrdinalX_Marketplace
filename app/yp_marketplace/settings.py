@@ -268,6 +268,29 @@ MARKET_GATE_WIF = (os.environ.get("MARKET_GATE_WIF") or "").strip()
 MARKET_MIN_PRICE_SATOSHIS = _env_int("MARKET_MIN_PRICE_SATOSHIS",
                                      1 if MARKET_ENV == "dev" else 1_000)
 
+# 「無償公開」の出品で、本体を読ませる先（§17.5）。市場はプロキシせず、
+# ブラウザがゲートウェイを直接叩く。`{origin}` が nft_origin に置き換わる。
+# 空にすると読む導線そのものが消える（ゲートウェイが信用できなくなったとき
+# の逃げ道。板とサムネは影響を受けない）。
+MARKET_CONTENT_GATEWAY = (
+    os.environ.get("MARKET_CONTENT_GATEWAY")
+    if os.environ.get("MARKET_CONTENT_GATEWAY") is not None
+    else "https://ordfs.network/content/{origin}"
+)
+
+# 鍵サービス（vault）。別プロセス・別 DB・別鍵なので HTTP で叩く（S023 §7）。
+# **どちらかが空なら暗号化は始めない** — 設定漏れで「暗号化したつもり」になる方が、
+# 止まるより危ない（product/vault_client.py）。
+VAULT_BASE_URL = (os.environ.get("VAULT_BASE_URL") or "").strip().rstrip('/')
+VAULT_API_TOKEN = (os.environ.get("VAULT_API_TOKEN") or "").strip()
+# マニフェストに書く鍵サービスの所在（チェーンに載るので後から足せない。S009 §17.4-b）
+VAULT_PUBLIC_BASE_URL = (os.environ.get("VAULT_PUBLIC_BASE_URL") or "").strip().rstrip('/')
+
+# 暗号文チャンクの一時置き場（§9.1 の staging）。**平文は置かない**。
+# 放送が入るまではここが暗号文の唯一の在処で、却下と TTL 切れは即削除する。
+MARKET_STAGING_DIR = os.environ.get("MARKET_STAGING_DIR") or str(BASE_DIR / "staging")
+MARKET_STAGING_TTL_SECONDS = _env_int("MARKET_STAGING_TTL_SECONDS", 7 * 24 * 3600)
+
 # 運営コストのガード（§10）
 MAX_FEE_SATOSHIS_PER_WORK = _env_int("MAX_FEE_SATOSHIS_PER_WORK", 5_000_000)
 MAX_SUBSIDY_SATOSHIS_PER_DAY = _env_int("MAX_SUBSIDY_SATOSHIS_PER_DAY", 5_000_000)

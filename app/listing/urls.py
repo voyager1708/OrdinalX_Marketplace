@@ -3,12 +3,16 @@
 from django.urls import path
 
 from listing import views
+from product import views as product_views
 
 urlpatterns = [
     path('listings', views.ListingListAPIView.as_view(), name='listings'),
     path('listings/<int:listing_id>', views.ListingDetailAPIView.as_view(), name='listing-detail'),
     path('nft/<str:origin>/thumb', views.NftThumbAPIView.as_view(), name='nft-thumb'),
     path('stats', views.StatsAPIView.as_view(), name='stats'),
+    # 暗号化作品の本体（§17.2・S023）。判定は販売済みかどうか、復号は vault の中
+    path('works/<int:work_id>/content', product_views.WorkContentAPIView.as_view(),
+         name='work-content'),
 
     # 出品（認証必須・§6）。Phase 2
     path('listings/draft', views.ListingDraftAPIView.as_view(), name='listing-draft'),
