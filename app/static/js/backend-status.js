@@ -166,8 +166,13 @@
     }
     return handle(xhr.status, body);
   }
+  function isQuiet(element) {
+    return Boolean(element && element.closest && element.closest("[data-kit-quiet]"));
+  }
   function onHtmxResponseError(event) {
-    const xhr = event.detail && event.detail.xhr;
+    const detail = event.detail || {};
+    if (isQuiet(detail.elt)) return;
+    const xhr = detail.xhr;
     if (xhr) handleXhr(xhr);
   }
   function looksLikeFullDocument(text) {
