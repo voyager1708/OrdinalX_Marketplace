@@ -14,9 +14,13 @@ from listing.models import (
 @admin.register(Listing)
 class ListingAdmin(admin.ModelAdmin):
     list_display = ('nft_origin', 'kind', 'status', 'price_satoshis', 'fee_bps',
-                    'seller_principal', 'market_env', 'created_at', 'reconciled_at')
-    list_filter = ('kind', 'status', 'market_env')
+                    'seller_principal', 'public_content', 'market_env',
+                    'created_at', 'reconciled_at')
+    list_filter = ('kind', 'status', 'public_content', 'market_env')
     search_fields = ('nft_origin', 'listing_txid', 'seller_paymail', 'seller_principal')
+    # 無償公開は売り手が出品画面から立てる（§17.5）。運営がここから下ろせる
+    # ようにしておく（取り下げ依頼・審査の差し戻しで要る）
+    list_editable = ('public_content',)
 
 
 @admin.register(TxTemplate)

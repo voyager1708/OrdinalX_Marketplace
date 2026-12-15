@@ -88,7 +88,27 @@
         </div>
       </section>
 
-      {# ④ 署名して出品 #}
+      {# ④ 無償公開（§17.5）#}
+      <section aria-labelledby="sell-step4" class="mt-6">
+        <h2 id="sell-step4" class="s006-label mb-2">④ 無償公開にするか</h2>
+        <label class="flex items-start gap-2">
+          <input type="checkbox" id="sell-public-content" class="mt-1" />
+          <span>
+            <span class="font-medium">買わなくても全ページ読めるようにする</span>
+            <span class="s006-meta block">
+              板に「無償公開」の印が付き、作品のページに<strong>本体を読むリンク</strong>が
+              出ます。サンプルや見本誌、無料配布の作品向けです。
+              出品したあとでも「自分の出品」から切り替えられます。
+            </span>
+          </span>
+        </label>
+        <p class="s006-meta mt-2">
+          印を外した作品は、<strong>購入者だけが鍵を受け取って読む</strong>形になります
+          （作品本体の暗号化。準備中）。
+        </p>
+      </section>
+
+      {# ⑤ 署名して出品 #}
       <section class="mt-6">
         <button type="button" id="sell-submit" class="s006-cta s006-cta--primary w-full" disabled>
           署名して出品する

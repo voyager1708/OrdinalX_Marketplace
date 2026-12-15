@@ -122,7 +122,8 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                          price_satoshis: int, payout_script: str,
                          cancel_pubkey: str, seller_paymail: str = '',
                          seller_nickname: str = '',
-                         gate_mode: str = GateMode.PUBLIC) -> Dict[str, Any]:
+                         gate_mode: str = GateMode.PUBLIC,
+                         public_content: bool = False) -> Dict[str, Any]:
     """出品の未署名テンプレートを作る。"""
     _assert_allowed_in_dev(principal)
 
@@ -200,6 +201,7 @@ def create_listing_draft(*, principal: int, token: str, nft_origin: str,
                 gate_pubkey=market_pubkey.hex() if market_pubkey else '',
                 title=display['title'],
                 description=display['description'],
+                public_content=bool(public_content),
                 ordlock_script_hex=locking_script.hex(),
                 status=ListingStatus.DRAFT,
             )
@@ -377,7 +379,8 @@ def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: st
                                    price_satoshis: int,
                                    gate_mode: str = GateMode.PUBLIC,
                                    seller_paymail: str = '',
-                                   seller_nickname: str = '') -> Dict[str, Any]:
+                                   seller_nickname: str = '',
+                                   public_content: bool = False) -> Dict[str, Any]:
     """custodial 出品のロックを組んで DRAFT を作る。署名はまだ起きない。"""
     _assert_allowed_in_dev(principal)
 
@@ -440,6 +443,7 @@ def create_custodial_listing_draft(*, principal: int, token: str, nft_origin: st
                 gate_pubkey=market_pubkey.hex() if market_pubkey else '',
                 title=display['title'],
                 description=display['description'],
+                public_content=bool(public_content),
                 ordlock_script_hex=locking_script.hex(),
                 status=ListingStatus.DRAFT,
             )
@@ -528,6 +532,33 @@ def confirm_custodial_listing(*, principal: int, listing_id: int, txid: str) -> 
     listing.refresh_from_db(fields=['status'])
     return {'listing_id': listing.id, 'status': listing.status, 'txid': txid,
             'listed_outpoint': listing.listed_outpoint}
+
+
+def set_public_content(*, principal: int, listing_id: int,
+                       public_content: bool) -> Dict[str, Any]:
+    """無償公開の印を切り替える（§17.5）。売り手だけが動かせる。
+
+    価格やロックと違って**チェーンに書いていない**ので、出品後でも変えられる。
+    変えているのは「本体を読む導線を出すか」だけで、鍵の配り方ではない
+    （守りは暗号化の側。S013）。
+
+    取り下げ済み・売れた出品でも動かせるようにしてある。売れた後に
+    「やはり読ませたい」はありうるし、禁じる理由が無い。
+    """
+    listing = Listing.objects.filter(pk=listing_id).first()
+    if listing is None:
+        raise MarketError('listing not found', ErrorCode.NOT_FOUND, 404)
+    if listing.seller_principal != principal:
+        raise MarketError('this listing belongs to someone else',
+                          ErrorCode.NOT_OWNER, 403)
+
+    listing.public_content = bool(public_content)
+    listing.save(update_fields=['public_content'])
+    audit.info('listing=%s public_content=%s by principal=%s',
+               listing.id, listing.public_content, principal)
+    return {'listing_id': listing.id,
+            'public_content': listing.public_content,
+            'content_url': listing.content_url}
 
 
 def _nft_display(client: BackendClient, nft_origin: str) -> Dict[str, str]:

@@ -62,6 +62,12 @@
         return (picked && picked.value) || 'public';
     }
 
+    /** 無償公開（§17.5）。買わずに読ませるかどうかで、鍵の話ではない。 */
+    function publicContent() {
+        const box = $('sell-public-content');
+        return Boolean(box && box.checked);
+    }
+
     function price() {
         const raw = Number(($('sell-price') || {}).value || 0);
         return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
@@ -168,6 +174,7 @@
                 nft_origin: nft.nft_origin,
                 price_satoshis: satoshis,
                 gate_mode: gateMode(),
+                public_content: publicContent(),
             });
 
         status('ウォレット側で署名しています…');
@@ -223,6 +230,7 @@
                     payout_script: keys.payoutScriptHex,
                     cancel_pubkey: keys.publicKeyHex,
                     gate_mode: mode,
+                    public_content: publicContent(),
                 });
 
                 status('テンプレートを端末で検証しています…');

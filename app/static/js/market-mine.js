@@ -54,9 +54,43 @@
           item.appendChild(button);
         }
         list.appendChild(item);
+        list.appendChild(publicContentRow(listing));
       });
       host.innerHTML = "";
       host.appendChild(list);
+    }
+    function publicContentRow(listing) {
+      const row = document.createElement("li");
+      row.className = "s006-tx";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = Boolean(listing.public_content);
+      box.id = `mine-public-${listing.id}`;
+      const label = document.createElement("label");
+      label.className = "s006-tx__body";
+      label.setAttribute("for", box.id);
+      label.innerHTML = '<p class="s006-meta">\u7121\u511F\u516C\u958B\uFF08\u8CB7\u308F\u306A\u304F\u3066\u3082\u5168\u30DA\u30FC\u30B8\u8AAD\u3081\u308B\uFF09</p>';
+      box.addEventListener("change", async () => {
+        clearError();
+        box.disabled = true;
+        const wanted = box.checked;
+        try {
+          await window.MarketSign.api(
+            `/market/api/v1/listings/${listing.id}/public-content`,
+            { public_content: wanted }
+          );
+          listing.public_content = wanted;
+          status(wanted ? "\u7121\u511F\u516C\u958B\u306B\u3057\u307E\u3057\u305F\u3002" : "\u7121\u511F\u516C\u958B\u3092\u3084\u3081\u307E\u3057\u305F\u3002");
+        } catch (error) {
+          box.checked = !wanted;
+          fail(error && error.message ? error.message : "\u5207\u308A\u66FF\u3048\u306B\u5931\u6557\u3057\u307E\u3057\u305F");
+        } finally {
+          box.disabled = false;
+        }
+      });
+      row.appendChild(box);
+      row.appendChild(label);
+      return row;
     }
     async function cancel(listing, button) {
       clearError();

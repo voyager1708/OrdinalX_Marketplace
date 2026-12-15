@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from yp_marketplace.model_defaults import current_market_env, default_fee_bps
@@ -81,6 +82,21 @@ class Listing(models.Model):
     title = models.CharField(max_length=255, blank=True)
     description = models.TextField(blank=True)
 
+    # 「無償公開」。**本体を読む導線を出すかどうか**（§17.5）。
+    #
+    # 守りの本体は**暗号化**（S013 / Phase 2.5）で、ここではない。売り物は
+    # 暗号文としてチェーンに載り、鍵を持たない人は読めない。この値はその上で
+    # 「この作品は読ませてよい」と売り手が宣言する印。名前を `access` 系に
+    # しないのは、ここがアクセスを**決めていない**ことを綴りで示すため。
+    #
+    # ⚠ 暗号化が入るまでは、刻印した本体は平文でチェーン上にある。つまり今の
+    # ところ、この値を下ろしても origin を知っていれば読める。**隠れるのは
+    # 導線だけ**。
+    #
+    # 将来 Phase 2.5 の `works/*` が入ったら `work.access == public` を正にして、
+    # ここはその写しに降格させる。
+    public_content = models.BooleanField(default=False, db_index=True)
+
     # 売り手が custodial か（S022）。custodial は端末に鍵が無いので、
     # ロックは市場が組み、署名は BE が行い、取り下げも市場の鍵で代行する。
     seller_custodial = models.BooleanField(default=False, db_index=True)
@@ -124,6 +140,19 @@ class Listing(models.Model):
 
     def __str__(self) -> str:
         return f'{self.nft_origin} @ {self.price_satoshis} sat ({self.status})'
+
+    @property
+    def content_url(self) -> str:
+        """無償公開のときだけ、本体を読ませる URL（空文字なら出さない）。
+
+        市場はプロキシしない。ブラウザが 1Sat ゲートウェイを直接叩く
+        （帯域もキャッシュも持たずに済む代わりに、ゲートウェイが落ちれば
+        読めない。サムネは market の EP を通すので、板の見た目は壊れない）。
+        """
+        if not self.public_content or not self.nft_origin:
+            return ''
+        template = getattr(settings, 'MARKET_CONTENT_GATEWAY', '') or ''
+        return template.format(origin=self.nft_origin) if template else ''
 
 
 class TemplateKind(models.TextChoices):

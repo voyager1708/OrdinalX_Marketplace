@@ -47,8 +47,19 @@
             {% if listing.edition %}・#{{ listing.edition.serial }}/{{ listing.edition.total }}{% endif %}
           </p>
         </div>
-        {# 価格は金額扱い。桁区切りを入れ、ネオモルフィズムを掛けず高コントラストで出す #}
-        <p class="s006-tx__amount s006-num">{{ listing.price_satoshis|intcomma }} <span class="s006-sub">sat</span></p>
+        {% comment %}
+        価格は金額扱い。桁区切りを入れ、ネオモルフィズムを掛けず高コントラストで出す。
+
+        無償公開（§17.5）のときは**価格の代わりに**それを出す（2026-12-08 の指示）。
+        買わずに読めることのほうが、一覧で先に知りたい情報だという判断。
+        ⚠ **所有権の移転は有償のまま**（この作品も 2,000 sat）。金額は購入が起きる
+        詳細画面に出る。ここで価格を消しているのは一覧の見出しとしてだけ。
+        {% endcomment %}
+        {% if listing.public_content %}
+          <p class="s006-tx__amount"><i class="bi bi-book" aria-hidden="true"></i> 無償公開</p>
+        {% else %}
+          <p class="s006-tx__amount s006-num">{{ listing.price_satoshis|intcomma }} <span class="s006-sub">sat</span></p>
+        {% endif %}
       </li>
     {% endfor %}
   </ul>

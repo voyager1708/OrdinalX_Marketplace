@@ -75,9 +75,55 @@
                 item.appendChild(button);
             }
             list.appendChild(item);
+            list.appendChild(publicContentRow(listing));
         });
         host.innerHTML = '';
         host.appendChild(list);
+    }
+
+    /**
+     * 無償公開の切り替え（§17.5）。
+     *
+     * 価格やロックと違って**チェーンに書いていない**ので、出品したあとでも
+     * 動かせる。動かしているのは「本体を読む導線を出すか」だけで、鍵の
+     * 配り方ではない（守りは作品本体の暗号化の側）。
+     */
+    function publicContentRow(listing) {
+        const row = document.createElement('li');
+        row.className = 's006-tx';
+
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = Boolean(listing.public_content);
+        box.id = `mine-public-${listing.id}`;
+
+        const label = document.createElement('label');
+        label.className = 's006-tx__body';
+        label.setAttribute('for', box.id);
+        label.innerHTML = '<p class="s006-meta">無償公開（買わなくても全ページ読める）</p>';
+
+        box.addEventListener('change', async () => {
+            clearError();
+            box.disabled = true;
+            const wanted = box.checked;
+            try {
+                await window.MarketSign.api(
+                    `/market/api/v1/listings/${listing.id}/public-content`,
+                    { public_content: wanted });
+                listing.public_content = wanted;
+                status(wanted ? '無償公開にしました。' : '無償公開をやめました。');
+            } catch (error) {
+                // 失敗したらチェックを戻す（画面だけ変わって実体が変わらない方が悪い）
+                box.checked = !wanted;
+                fail(error && error.message ? error.message : '切り替えに失敗しました');
+            } finally {
+                box.disabled = false;
+            }
+        });
+
+        row.appendChild(box);
+        row.appendChild(label);
+        return row;
     }
 
     async function cancel(listing, button) {

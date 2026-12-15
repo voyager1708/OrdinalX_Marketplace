@@ -18,6 +18,8 @@ class ListingSerializer(serializers.ModelSerializer):
     rating = serializers.CharField(source='work.rating', default='', read_only=True)
     serial = serializers.IntegerField(source='edition.serial', default=None, read_only=True)
     total = serializers.IntegerField(source='edition.total', default=None, read_only=True)
+    # 無償公開のときだけ URL が入る（§17.5）。空文字なら読む導線を出さない
+    content_url = serializers.CharField(read_only=True)
 
     class Meta:
         model = Listing
@@ -29,6 +31,8 @@ class ListingSerializer(serializers.ModelSerializer):
             'gate_mode',
             # 板に出す題名と概要（出品時に NFT のメタデータから取る）
             'title', 'description',
+            # 無償公開（表示の切り替え。アクセス制御ではない。§17.5）
+            'public_content', 'content_url',
             'seller_paymail', 'seller_nickname',
             'work_title', 'vendor_name', 'rating', 'serial', 'total',
             'created_at', 'activated_at',

@@ -38,6 +38,10 @@
       const picked = document.querySelector('input[name="sell-gate"]:checked');
       return picked && picked.value || "public";
     }
+    function publicContent() {
+      const box = $("sell-public-content");
+      return Boolean(box && box.checked);
+    }
     function price() {
       const raw = Number(($("sell-price") || {}).value || 0);
       return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
@@ -109,7 +113,8 @@
         {
           nft_origin: nft.nft_origin,
           price_satoshis: satoshis,
-          gate_mode: gateMode()
+          gate_mode: gateMode(),
+          public_content: publicContent()
         }
       );
       status("\u30A6\u30A9\u30EC\u30C3\u30C8\u5074\u3067\u7F72\u540D\u3057\u3066\u3044\u307E\u3059\u2026");
@@ -162,7 +167,8 @@
             price_satoshis: satoshis,
             payout_script: keys.payoutScriptHex,
             cancel_pubkey: keys.publicKeyHex,
-            gate_mode: mode
+            gate_mode: mode,
+            public_content: publicContent()
           });
           status("\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\u3092\u7AEF\u672B\u3067\u691C\u8A3C\u3057\u3066\u3044\u307E\u3059\u2026");
           window.NcListing.verifyListingDraft(draft, {

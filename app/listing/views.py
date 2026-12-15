@@ -253,6 +253,8 @@ class ListingDraftAPIView(AuthenticatedAPIView):
             seller_nickname=self._principal(request).nickname,
             # 誰が買えるか（S021）。未指定なら公開（1Sat 互換）のまま
             gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
+            # 無償公開（§17.5）。買わずに読ませるかどうかで、鍵の話ではない
+            public_content=bool(body.get('public_content')),
         )
         return success(data)
 
@@ -311,6 +313,28 @@ class CustodialListingDraftAPIView(AuthenticatedAPIView):
             gate_mode=str(body.get('gate_mode') or GateMode.PUBLIC),
             seller_paymail=self._principal(request).paymail,
             seller_nickname=self._principal(request).nickname,
+            public_content=bool(body.get('public_content')),
+        )
+        return success(data)
+
+
+class ListingPublicContentAPIView(AuthenticatedAPIView):
+    """無償公開の印を切り替える（§17.5）。売り手だけ。
+
+    チェーンに書いていない印なので、出品後でも動かせる（価格やロックと違う）。
+    動かしているのは**本体を読む導線を出すか**だけで、鍵の配り方ではない。
+    """
+
+    @extend_schema(summary='無償公開の切り替え', tags=['market'])
+    def post(self, request, listing_id: int):
+        body = request.data or {}
+        if 'public_content' not in body:
+            return error('missing: public_content', ErrorCode.MISSING_PARAMETER, 400)
+
+        data = listing_service.set_public_content(
+            principal=self.principal_id(request),
+            listing_id=listing_id,
+            public_content=bool(body.get('public_content')),
         )
         return success(data)
 

@@ -25,6 +25,9 @@ urlpatterns = [
          name='listing-custodial-confirm'),
     path('listings/custodial/cancel', views.CustodialCancelAPIView.as_view(),
          name='listing-custodial-cancel'),
+    # 無償公開の切り替え（§17.5）。チェーンに書かない印なので出品後も動かせる
+    path('listings/<int:listing_id>/public-content',
+         views.ListingPublicContentAPIView.as_view(), name='listing-public-content'),
     path('listings/<int:listing_id>/cancel/draft',
          views.ListingCancelDraftAPIView.as_view(), name='cancel-draft'),
     path('listings/<int:listing_id>/cancel/submit',

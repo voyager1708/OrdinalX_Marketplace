@@ -36,6 +36,29 @@
            onerror="this.parentElement.remove()">
     </div>
 
+    {% comment %}
+    無償公開（§17.5）。購入は**所有権の移転**であって閲覧権の解錠ではないので、
+    運営がフラグを立てた作品は買わずに全ページ読める。リンク先は 1Sat の
+    ゲートウェイで、市場はプロキシしない（`Listing.content_url`）。
+    フラグが降りていても中身は平文でチェーン上にある — ここで隠れるのは
+    **導線だけ**で、保護ではない。
+    {% endcomment %}
+    {% if listing.content_url %}
+      <a href="{{ listing.content_url }}" target="_blank" rel="noopener noreferrer"
+         class="s006-cta s006-cta--ghost w-full mb-2 flex items-center justify-center gap-2">
+        <i class="bi bi-book" aria-hidden="true"></i>
+        無償公開 — 全ページを読む
+      </a>
+      {% comment %}
+      板では価格の代わりに「無償公開」を出している（2026-12-08）。そのままだと
+      **買うのも無料だと読める**ので、購入が起きるこの画面で打ち消しておく。
+      下の価格は 1 円も引かれていない（読むのが無料なだけで、所有権は有償）。
+      {% endcomment %}
+      <p class="s006-meta mb-5">
+        無償公開ですが、購入も可能です。購入すると作品の所有（NFT）が移ります。
+      </p>
+    {% endif %}
+
     {% if listing.description %}
       <p class="s006-meta mb-5 whitespace-pre-line">{{ listing.description }}</p>
     {% endif %}
