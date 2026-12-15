@@ -83,6 +83,11 @@ REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'yp_marketplace.api.exception_handler.exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': (),
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # vault に `django.contrib.auth` は入っていない（INSTALLED_APPS は vault だけ）。
+    # 既定の AnonymousUser を解決しようとすると contenttypes ごと引き込んで 500 に
+    # なるので、**利用者という概念を持たない**ことを明示する。入口の守りは
+    # サービストークン（vault/views.py）で、ここで「誰か」は決めない。
+    'UNAUTHENTICATED_USER': None,
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'DEFAULT_THROTTLE_RATES': {
         'vault_key': '30/min',
@@ -93,9 +98,22 @@ REST_FRAMEWORK = {
 BE_API_BASE_URL = (os.environ.get("BE_API_BASE_URL") or "").strip().rstrip('/')
 BE_INTROSPECTION_CACHE_SECONDS = _env_int("BE_INTROSPECTION_CACHE_SECONDS", 60)
 
-# CK を封じるマスター鍵は **env だけ**から。コードにも DB にも埋めない（§18 #4 は未決）
+# CK を封じるマスター鍵は **env だけ**から。コードにも DB にも埋めない。
+#
+# 保管方式は **作品ごとの導出鍵**（S009 §17.4-b・`vault/keys.py`）。ここに置くのは
+# その種（hex 32 バイト以上）で、作品ごとの秘密鍵は毎回ここから導出する。
+# **秘密鍵は 1 本も保存しない代わり、この種を失うと全ての暗号化作品が永久に
+# 復号不能**になる（暗号文はチェーン上に残るのに誰も読めない）。
 VAULT_MASTER_KEY_ID = (os.environ.get("VAULT_MASTER_KEY_ID") or "").strip() or None
 VAULT_MASTER_KEY = (os.environ.get("VAULT_MASTER_KEY") or "").strip() or None
+
+# 退役した種（`id:hex id:hex …`）。入れ替えても**捨てない** — 古い封筒は古い種から
+# 導出した鍵でしか開かない。ここから消した時点でその作品は読めなくなる。
+VAULT_RETIRED_MASTER_KEYS = (os.environ.get("VAULT_RETIRED_MASTER_KEYS") or "").strip()
+
+# 預かり口の境界（vault/views.py）。認証ではなく「market からしか叩けない」の担保。
+# 未設定なら EP は全部 503 — 開いたまま動くことはない。
+VAULT_API_TOKEN = (os.environ.get("VAULT_API_TOKEN") or "").strip()
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = 'Asia/Tokyo'
